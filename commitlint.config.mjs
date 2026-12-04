@@ -24,8 +24,7 @@ export const TYPES = [
 // CONTRIBUTING.md mirrors this object, in the same order; `npm test` fails if
 // the two drift apart.
 export const SCOPES = {
-  conventions: "repository-conventions.md, organization-conventions.md and ways-of-working.md",
-  templates: "The pull request template and the issue forms",
+  tooling: "Release runtime and foundation resources, inputs, outputs, examples and tests",
   commitlint: "The commitlint config, the local rules, their tests and fixtures",
   workflows: "GitHub Actions workflows and the Dependabot config",
   repo: "README, CONTRIBUTING, AGENTS, LICENSE, CODEOWNERS, scripts and tooling config",

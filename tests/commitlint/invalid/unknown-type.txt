@@ -1,1 +1,1 @@
-feature(templates): add the bug form
+feature(tooling): add the bug form

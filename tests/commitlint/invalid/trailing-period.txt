@@ -1,1 +1,1 @@
-fix(templates): tidy the bug form.
+fix(tooling): tidy the bug form.

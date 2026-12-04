@@ -1,8 +1,8 @@
 {
-  "name": "repository-template",
+  "name": "terraform-aws-release-tooling",
   "version": "0.0.0",
   "private": true,
-  "description": "Commit-message tooling for the project template. See README.md.",
+  "description": "Development checks for the AWS release-tooling module.",
   "license": "MIT",
   "type": "module",
   "scripts": {
