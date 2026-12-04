@@ -10,3 +10,13 @@ __pycache__/
 .DS_Store
 .idea/
 .vscode/
+
+# Local OpenTofu working directories, input values, state and saved plans
+.terraform/
+*.tfvars
+*.tfvars.json
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log

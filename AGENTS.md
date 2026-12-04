@@ -1,6 +1,6 @@
 # Rules for coding agents
 
-This file restates the repository conventions for coding agents. The human-facing version, with setup details, is [CONTRIBUTING.md](CONTRIBUTING.md); the full standard is [repository-conventions.md](repository-conventions.md).
+This file restates the repository conventions for coding agents. The human-facing version, with setup details, is [CONTRIBUTING.md](CONTRIBUTING.md); the full standard is [repository-conventions.md](https://github.com/JWall-Engineering/repository-template/blob/v0.5.0/repository-conventions.md).
 
 ## Non-negotiable
 
@@ -18,10 +18,5 @@ This file restates the repository conventions for coding agents. The human-facin
 
 - **Merges are squash or rebase only.** History stays linear.
 - **Releases are made by merging the Release Please pull request.** Do not create tags or releases by hand, and do not edit `CHANGELOG.md`, `version.txt` or `.release-please-manifest.json`.
-- **Cloud infrastructure goes through Jaws.** Never add Terraform or create cloud resources directly; see [repository-conventions.md](repository-conventions.md#cloud-infrastructure-with-jaws).
-- **Keep the conventions and their files in step.** A change to a rule in `repository-conventions.md`, `organization-conventions.md` or `ways-of-working.md` and the change to the file that implements it land in the same pull request.
-- **Run the checks before opening a pull request:**
-
-  ```sh
-  npm test
-  ```
+- Keep the reusable runtime module at the root and the network and worker registry in modules/foundation. Backend selection, provider authentication, plan approval and migration belong to the caller.
+- Check formatting, configuration and plan tests before opening a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md) for the commands.
