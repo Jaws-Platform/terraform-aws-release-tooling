@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/Jaws-Platform/terraform-aws-release-tooling/compare/v0.1.0...v0.2.0) (2026-12-07)
+
+
+### Features
+
+* **tooling:** add paused postgresql tooling module ([0f73ef3](https://github.com/Jaws-Platform/terraform-aws-release-tooling/commit/0f73ef35e7d5da780c4451c8b2682bc9a48ba1fd))
+
 ## 0.1.0 (2026-12-04)
 
 
