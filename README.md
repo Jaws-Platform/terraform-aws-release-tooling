@@ -2,6 +2,8 @@
 
 This OpenTofu module installs one Linux x86_64 Beacon task on ECS Fargate, a protected DynamoDB release table, and an image-based Lambda worker for each supplied project. Use the [foundation submodule](modules/foundation) to provision a worker registry and a private network, or supply a verified network and image from your own tooling account. The caller configures the AWS provider and owns the state backend. The [standalone example](examples/standalone) runs without Core.
 
+For the paired Fargate task, private IAM API, and paused PostgreSQL-backed Worker, see [PostgreSQL Tooling](modules/postgresql/README.md).
+
 ## Requirements
 
 - OpenTofu 1.13.11 and AWS provider 6.73.0.
