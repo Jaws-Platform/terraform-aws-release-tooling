@@ -2,14 +2,33 @@ data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
 locals {
-  account     = data.aws_caller_identity.current.account_id
-  region      = data.aws_region.current.region
-  stage       = "control"
-  methods     = toset(["GET", "POST"])
-  operators   = distinct(flatten([for project in values(var.projects) : [for operator in values(project.operators) : operator.arn]]))
-  api_clients = concat(local.operators, [for worker in aws_iam_role.worker : worker.arn])
+  account = data.aws_caller_identity.current.account_id
+  region  = data.aws_region.current.region
+  stage   = "control"
+  methods = toset(["GET", "POST"])
+  operators = distinct(flatten([for project in values(var.projects) : [
+    for operator in values(project.operators) : operator.arn if !contains(operator.roles, "canary_operator")
+  ]]))
+  canary_project = try(var.canary.project, "")
+  canary_operators = distinct(flatten([
+    for name, project in var.projects : [for operator in values(project.operators) : operator.arn
+    if contains(operator.roles, "canary_operator") && name == local.canary_project]
+  ]))
+  api_clients  = concat(local.operators, local.canary_operators, [for worker in aws_iam_role.worker : worker.arn])
+  canary_bound = try(var.canary.worker_version != null, false)
+  canary_armed = local.canary_bound && try(var.canary.worker_concurrency == 1, false)
+  canary_worker_version_arn = local.canary_bound ? format("arn:aws:lambda:%s:%s:function:%s:%s", local.region, local.account,
+  aws_iam_role.worker[local.canary_project].name, var.canary.worker_version) : ""
+  canary_route = "${aws_api_gateway_rest_api.beacon.execution_arn}/${local.stage}/POST/v1/projects/${local.canary_project}/operations/*/canary"
+
   worker_routes = {
     for project in keys(var.projects) : project => "${aws_api_gateway_rest_api.beacon.execution_arn}/${local.stage}/GET/v1/projects/${project}/operations/*"
+  }
+  worker_route_documents = {
+    for project, read in local.worker_routes : project => (
+      local.canary_armed && project == local.canary_project ?
+      jsonencode([read, "${local.canary_route}/claim", "${local.canary_route}/report"]) : jsonencode(read)
+    )
   }
   grants = {
     for project, config in var.projects : project => merge(
@@ -44,9 +63,36 @@ resource "aws_api_gateway_rest_api_policy" "private" {
       Condition = { ArnNotEquals = { "aws:PrincipalArn" = local.api_clients } } },
       { Effect = "Allow", Principal = { AWS = local.operators }, Action = "execute-api:Invoke", Resource = "execute-api:/*" },
       ], [for project, role in aws_iam_role.worker : {
-        Effect = "Allow", Principal = { AWS = role.arn }, Action = "execute-api:Invoke", Resource = local.worker_routes[project]
-    }])
+        Effect = "Allow", Principal = { AWS = role.arn }, Action = "execute-api:Invoke", Resource = jsondecode(local.worker_route_documents[project])
+        }], jsondecode(var.canary == null ? "[]" : local.canary_armed ? jsonencode([
+          { Effect = "Allow", Principal = { AWS = local.canary_operators }, Action = "execute-api:Invoke",
+          Resource = "${local.canary_route}/wake" },
+          { Effect = "Deny", Principal = "*", Action = "execute-api:Invoke", NotResource = "${local.canary_route}/wake",
+          Condition = { ArnEquals = { "aws:PrincipalArn" = local.canary_operators } } },
+          ]) : jsonencode([
+          { Effect = "Deny", Principal = "*", Action = "execute-api:Invoke", Resource = "execute-api:/*",
+          Condition = { ArnEquals = { "aws:PrincipalArn" = local.canary_operators } } },
+    ])))
   })
+  lifecycle {
+    precondition {
+      condition = var.canary == null ? length(local.canary_operators) == 0 : (
+        length(local.canary_operators) == 1 &&
+        can(regex("^arn:aws:lambda:${local.region}:${local.account}:function:[A-Za-z0-9_-]+$", var.canary.function_arn)) &&
+        can(regex("^arn:aws:iam::${local.account}:role/[A-Za-z0-9+=,.@_-]+$", var.canary.provider_role_arn)) &&
+        can(regex("^arn:aws:kms:${local.region}:${local.account}:key/[a-f0-9-]{36}$", var.canary.issuer_key_arn)) &&
+        !contains([var.storage.linked_bucket, var.storage.backup_bucket, var.storage.fence_bucket], var.canary.marker_bucket)
+      )
+      error_message = "Bind one isolated canary operator and a same-account target, provider role and key. Use a dedicated marker bucket."
+    }
+    precondition {
+      condition = alltrue(flatten([for name, project in var.projects : [
+        for operator in values(project.operators) :
+        !contains(operator.roles, "canary_operator") || (name == local.canary_project && length(operator.roles) == 1)
+      ]]))
+      error_message = "The canary operator must have a dedicated API role in the selected project."
+    }
+  }
 }
 
 resource "aws_api_gateway_resource" "proxy" {
@@ -81,6 +127,17 @@ resource "aws_lambda_permission" "gateway" {
   principal      = "apigateway.amazonaws.com"
   source_account = local.account
   source_arn     = "${aws_api_gateway_rest_api.beacon.execution_arn}/${local.stage}/${each.key}/v1/projects/*"
+}
+
+resource "aws_lambda_permission" "gateway_canary" {
+  # The enrolled submitter posts the fixture admission before the Worker is armed.
+  count          = var.canary == null ? 0 : 1
+  statement_id   = "BeaconPrivateCanaryPOST"
+  action         = "lambda:InvokeFunction"
+  function_name  = aws_lambda_function.proxy.function_name
+  principal      = "apigateway.amazonaws.com"
+  source_account = local.account
+  source_arn     = "${aws_api_gateway_rest_api.beacon.execution_arn}/${local.stage}/POST/*"
 }
 
 resource "aws_api_gateway_deployment" "beacon" {
@@ -154,7 +211,7 @@ resource "aws_lambda_function" "proxy" {
   runtime           = "python3.12"
   handler           = "proxy.handler"
   memory_size       = 128
-  timeout           = 12
+  timeout           = var.canary == null ? 12 : 27
   s3_bucket         = var.proxy_package.bucket
   s3_key            = var.proxy_package.key
   s3_object_version = var.proxy_package.version
@@ -192,13 +249,15 @@ resource "aws_iam_role_policy" "worker" {
   role     = aws_iam_role.worker[each.key].id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      { Effect = "Allow", Action = "execute-api:Invoke", Resource = local.worker_routes[each.key] },
-      { Effect = "Deny", Action = "execute-api:Invoke", NotResource = local.worker_routes[each.key] },
+    Statement = concat([
+      { Effect = "Allow", Action = "execute-api:Invoke", Resource = jsondecode(local.worker_route_documents[each.key]) },
+      { Effect = "Deny", Action = "execute-api:Invoke", NotResource = jsondecode(local.worker_route_documents[each.key]) },
       { Effect = "Deny", Action = "lambda:InvokeFunction", Resource = aws_lambda_function.proxy.arn },
       { Effect = "Allow", Action = local.vpc_permissions, Resource = "*" },
       { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.worker[each.key].arn}:*" },
-    ]
+      ], local.canary_armed && each.key == local.canary_project ? [
+      { Effect = "Allow", Action = "sts:AssumeRole", Resource = var.canary.provider_role_arn }
+    ] : [])
   })
 }
 
@@ -211,17 +270,31 @@ resource "aws_lambda_function" "worker" {
   architectures                  = ["arm64"]
   memory_size                    = 128
   timeout                        = 12
-  reserved_concurrent_executions = 0
+  publish                        = each.key == local.canary_project
+  reserved_concurrent_executions = each.key == local.canary_project ? var.canary.worker_concurrency : 0
   vpc_config {
     subnet_ids         = var.network.subnets
     security_group_ids = [var.network.egress_security_group]
   }
   environment {
-    variables = {
-      JAWS_WORKER_MODE        = "private-api-paused"
+    variables = merge({
+      JAWS_WORKER_MODE        = each.key == local.canary_project ? "private-api-canary" : "private-api-paused"
       BEACON_DISPATCH_ENABLED = "false"
       PROJECT                 = each.key
       BEACON_URL              = aws_api_gateway_stage.beacon.invoke_url
+      }, each.key == local.canary_project ? {
+      JAWS_CANARY_RUN_ID            = var.canary.run_id
+      JAWS_CANARY_WORKER_ARN        = "arn:aws:lambda:${local.region}:${local.account}:function:${aws_iam_role.worker[each.key].name}"
+      JAWS_CANARY_FUNCTION_ARN      = var.canary.function_arn
+      JAWS_CANARY_ALIAS             = var.canary.alias
+      JAWS_CANARY_PROVIDER_ROLE     = var.canary.provider_role_arn
+      JAWS_CANARY_ISSUER_PUBLIC_KEY = var.canary.issuer_public_key
+    } : {})
+  }
+  lifecycle {
+    postcondition {
+      condition     = each.key != local.canary_project || !local.canary_bound ? true : self.version == var.canary.worker_version
+      error_message = "Arm only the exact numbered Worker previously staged and reviewed."
     }
   }
   depends_on = [aws_iam_role_policy.worker]
@@ -229,4 +302,8 @@ resource "aws_lambda_function" "worker" {
 
 output "beacon_url" {
   value = aws_api_gateway_stage.beacon.invoke_url
+}
+
+output "canary_worker_version" {
+  value = var.canary == null ? null : aws_lambda_function.worker[local.canary_project].version
 }

@@ -14,6 +14,8 @@ import boto3
 
 PATH = re.compile(r"/v1/projects/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/operations"
                   r"(?:/[a-f0-9-]{36}(?:/(?:events|cancel|approval|claim|report))?)?")
+CANARY = re.compile(r"/v1/projects/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/operations/"
+                    r"[a-f0-9-]{36}/canary/(?P<action>wake|claim|report)")
 PRINCIPAL = re.compile(r"AROA[A-Z0-9]{12,28}:[A-Za-z0-9_+=,.@-]{2,64}")
 
 
@@ -44,7 +46,8 @@ def handler(event, _context):
         return response(403, "forbidden")
 
     method, path = event.get("httpMethod"), event.get("path", "")
-    if method not in {"GET", "POST"} or not PATH.fullmatch(path) or event.get("queryStringParameters"):
+    canary = CANARY.fullmatch(path) if method == "POST" else None
+    if method not in {"GET", "POST"} or not (PATH.fullmatch(path) or canary) or event.get("queryStringParameters"):
         return response(404, "route_not_found")
     try:
         body = (event.get("body") or "").encode()
@@ -55,7 +58,8 @@ def handler(event, _context):
     if len(body) > 16384 or (method == "GET" and body):
         return response(400, "invalid_request")
 
-    origin = http.client.HTTPSConnection(os.environ["BEACON_HOST"], 8443, timeout=6, context=origin_tls())
+    timeout = 24 if canary and canary["action"] == "wake" else 6
+    origin = http.client.HTTPSConnection(os.environ["BEACON_HOST"], 8443, timeout=timeout, context=origin_tls())
     try:
         origin.request(method, path, body, {"Content-Type": "application/json", "X-JAWS-Principal": principal})
         reply = origin.getresponse()

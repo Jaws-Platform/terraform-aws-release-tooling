@@ -13,4 +13,4 @@ done
 tofu test
 tofu -chdir=modules/foundation test
 tofu -chdir=modules/postgresql test
-python3 -B -m unittest discover -s tests -p 'test_render_check.py'
+python3 -B -m unittest discover -s tests -p 'test_*.py'

@@ -11,6 +11,7 @@ mock_provider "aws" {
   mock_resource "aws_lambda_function" {
     defaults = {
       arn        = "arn:aws:lambda:us-east-1:000000000000:function:fixture"
+      version    = "7"
       invoke_arn = "arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:000000000000:function:fixture/invocations"
     }
   }
@@ -83,6 +84,7 @@ run "private_paused_defaults" {
     condition = (
       aws_ecs_service.beacon.desired_count == 0 && aws_ecs_service.beacon.deployment_maximum_percent == 100 &&
       aws_lambda_function.worker["orchard"].reserved_concurrent_executions == 0 &&
+      length(aws_lambda_permission.gateway_canary) == 0 &&
       !aws_ecs_service.beacon.network_configuration[0].assign_public_ip
     )
     error_message = "The default must start no ECS task and allow zero Worker concurrency."
@@ -101,4 +103,86 @@ run "reject_more_than_one_task" {
   command = plan
   variables { runtime_count = 2 }
   expect_failures = [var.runtime_count]
+}
+
+run "stage_canary_at_zero_concurrency" {
+  command = plan
+  variables {
+    projects = {
+      orchard = {
+        operators = {
+          AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-submitter", roles = ["submitter"] }
+          AROAABCDEFGHIJKLMN13 = { arn = "arn:aws:iam::000000000000:role/fixture-canary-op", roles = ["canary_operator"] }
+        }
+      }
+    }
+    canary = {
+      project           = "orchard", run_id = "one-wake", request_id = "one-operation",
+      function_arn      = "arn:aws:lambda:us-east-1:000000000000:function:fixture-target", alias = "qualify",
+      provider_role_arn = "arn:aws:iam::000000000000:role/fixture-provider",
+      issuer_key_arn    = "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000001",
+      issuer_public_key = "AQAB", marker_bucket = "fixture-canary-markers",
+      worker_version    = "7",
+    }
+  }
+
+  assert {
+    condition = (
+      aws_lambda_function.worker["orchard"].reserved_concurrent_executions == 0 &&
+      aws_lambda_function.worker["orchard"].publish &&
+      one(aws_lambda_permission.gateway_canary).source_arn == "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/*" &&
+      contains([for entry in jsondecode(aws_iam_role_policy.storage.policy).Statement : entry.Action == "lambda:InvokeFunction" ?
+      try(entry.Effect == "Deny" && entry.Resource == "*", false) : false], true)
+    )
+    error_message = "A staged canary admits private POST traffic while keeping the Worker at zero concurrency and denying Beacon Lambda invocation."
+  }
+  assert {
+    condition = anytrue([
+      for entry in jsondecode(aws_api_gateway_rest_api_policy.private.policy).Statement :
+      try(entry.Effect == "Deny" && entry.Resource == "execute-api:/*" &&
+      contains(entry.Condition.ArnEquals["aws:PrincipalArn"], "arn:aws:iam::000000000000:role/fixture-canary-op"), false)
+    ])
+    error_message = "A staged canary explicitly denies the wake principal before arming."
+  }
+}
+
+run "arm_only_the_pinned_canary" {
+  command = plan
+  variables {
+    projects = {
+      orchard = {
+        operators = {
+          AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-reader", roles = ["reader"] }
+          AROAABCDEFGHIJKLMN13 = { arn = "arn:aws:iam::000000000000:role/fixture-canary-op", roles = ["canary_operator"] }
+        }
+      }
+    }
+    canary = {
+      project           = "orchard", run_id = "one-wake", request_id = "one-operation",
+      function_arn      = "arn:aws:lambda:us-east-1:000000000000:function:fixture-target", alias = "qualify",
+      provider_role_arn = "arn:aws:iam::000000000000:role/fixture-provider",
+      issuer_key_arn    = "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000001",
+      issuer_public_key = "AQAB", marker_bucket = "fixture-canary-markers",
+      worker_version    = "7", worker_concurrency = 1,
+    }
+  }
+
+  assert {
+    condition = (
+      aws_lambda_function.worker["orchard"].reserved_concurrent_executions == 1 &&
+      one(aws_lambda_function.worker["orchard"].environment).variables["BEACON_DISPATCH_ENABLED"] == "false" &&
+      one(aws_lambda_permission.gateway_canary).source_arn == "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/*" &&
+      contains([for entry in jsondecode(aws_iam_role_policy.storage.policy).Statement : entry.Action == "lambda:InvokeFunction" ?
+      try(entry.Effect == "Allow" && endswith(entry.Resource, ":7"), false) : false], true)
+    )
+    error_message = "Only the numbered canary Worker receives a wake grant, and general dispatch stays disabled."
+  }
+  assert {
+    condition = anytrue([
+      for entry in jsondecode(aws_api_gateway_rest_api_policy.private.policy).Statement :
+      try(entry.Effect == "Deny" && endswith(entry.NotResource, "/canary/wake") &&
+      contains(entry.Condition.ArnEquals["aws:PrincipalArn"], "arn:aws:iam::000000000000:role/fixture-canary-op"), false)
+    ])
+    error_message = "The armed canary explicitly denies all other routes to the wake principal."
+  }
 }

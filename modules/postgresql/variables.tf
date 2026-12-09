@@ -75,7 +75,7 @@ variable "projects" {
       can(regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$", project)) && length(config.operators) > 0 &&
       alltrue([for id, principal in config.operators : can(regex("^AROA[A-Z0-9]{12,28}$", id)) &&
         can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$", principal.arn)) &&
-      length(principal.roles) > 0 && length(setsubtract(principal.roles, ["reader", "submitter", "canceller", "issuer"])) == 0])
+      length(principal.roles) > 0 && length(setsubtract(principal.roles, ["reader", "submitter", "canceller", "issuer", "canary_operator"])) == 0])
     ])
     error_message = "Each project requires exact operator IAM RoleIds and ARNs with permitted API roles."
   }
@@ -87,5 +87,36 @@ variable "runtime_count" {
   validation {
     condition     = contains([0, 1], var.runtime_count)
     error_message = "The owner may start at most one PostgreSQL-backed task."
+  }
+}
+
+variable "canary" {
+  description = "Optional, separately approved one-operation qualification binding. Keep worker_version unset for zero-concurrency staging."
+  type = object({
+    project            = string
+    run_id             = string
+    request_id         = string
+    function_arn       = string
+    alias              = string
+    provider_role_arn  = string
+    issuer_key_arn     = string
+    issuer_public_key  = string
+    marker_bucket      = string
+    worker_version     = optional(string)
+    worker_concurrency = optional(number, 0)
+  })
+  default = null
+  validation {
+    condition = var.canary == null ? true : (
+      alltrue([for label in [var.canary.project, var.canary.run_id, var.canary.request_id] :
+        can(regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$", label))
+      ]) &&
+      can(regex("^[A-Za-z][A-Za-z0-9_-]{0,127}$", var.canary.alias)) &&
+      can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.canary.marker_bucket)) &&
+      can(regex("^[A-Za-z0-9+/]+={0,2}$", var.canary.issuer_public_key)) &&
+      (var.canary.worker_version == null ? var.canary.worker_concurrency == 0 : can(regex("^[1-9][0-9]*$", var.canary.worker_version))) &&
+      contains([0, 1], var.canary.worker_concurrency)
+    )
+    error_message = "Canary requires a named run, exact target and signer inputs, and zero concurrency before a numbered Worker is pinned."
   }
 }

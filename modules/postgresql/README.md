@@ -18,3 +18,29 @@ The ECS desired count defaults to zero. Project Worker concurrency is zero and t
 2. The PostgreSQL image claims `<installation>/writer.json` with `If-None-Match: *`. The runtime can create but cannot remove a grant. Stop the old task and positively verify it and any one-off writers have stopped before the owner clears the current grant. Preserve previous object versions. Losing the current task pauses service until the owner performs this step. A single ECS desired count alone is insufficient.
 3. Take and independently verify a protected base backup. The task archives WAL every five minutes when active, using conditional creates and versioning in a separate bucket. Confirm WAL replay and provider reconciliation from independently read backups before relying on the 15-minute state-loss and two-hour verified-dispatch targets. Keep the service paused during recovery.
 4. Start one task when the owner-approved bindings have passed. Exercise authenticated admission, status and cancellation, wrong-project reads, a direct proxy invocation denial, and the wrong TLS peer. Confirm claims and reports return `dispatch_paused`. Compare image digests, mount and database identity, and prove an overlapping writer loses the S3 conditional grant. The normal plan leaves the Worker disabled.
+
+## One-operation canary
+
+The optional `canary` object stages a separate qualification route. Leave
+`worker_version` unset and `worker_concurrency` at zero to publish and inspect
+the Worker. Bind its observed numbered version and install the candidate Beacon
+with zero concurrency first. If the paired task changes, stage its replacement
+under the existing owner-controlled stop and writer-grant procedure. Arming
+sets `worker_concurrency=1` for the pinned project version while keeping the
+general dispatch flag false. The proxy integration accepts stage-scoped POST
+during staging so an enrolled submitter can admit the fixture operation at zero
+concurrency. The API explicitly denies the dedicated wake principal at that
+stage. Return concurrency to zero to close the wake, claim and report IAM
+paths. No schedule or event source is created.
+
+Bind one project operator with only `canary_operator`. The existing account
+owner must separately plan the endpoint policy and signed client roles.
+The dedicated operator gets the canary wake route. The project Worker gets the
+canary claim and report routes and may assume only the bound provider role
+during the armed window. Keep that role time-bounded and restrict it to alias
+read and update for the otherwise isolated fixture function and configuration
+read for the exact numbered candidate. Configure an independently protected
+marker bucket whose policy allows the Beacon role to conditionally create only
+this run's two marker keys and disallows their replacement or deletion for the
+recovery window. The exact issuer key policy, provider trust, fixture function,
+versions, base revision and final plan approval are supplied by the caller.

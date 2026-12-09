@@ -69,8 +69,15 @@ resource "aws_iam_role_policy" "storage" {
   role = aws_iam_role.task.id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      { Effect = "Deny", Action = "lambda:InvokeFunction", Resource = "*" },
+    Statement = concat(jsondecode(local.canary_armed ? jsonencode([
+      { Effect = "Deny", Action = "lambda:InvokeFunction", NotResource = local.canary_worker_version_arn },
+      { Effect = "Allow", Action = "lambda:InvokeFunction", Resource = local.canary_worker_version_arn },
+      { Effect = "Allow", Action = "kms:Verify", Resource = var.canary.issuer_key_arn },
+      { Effect = "Allow", Action = "s3:PutObject", Resource = [
+        "arn:aws:s3:::${var.canary.marker_bucket}/beacon-canary/${var.canary.run_id}/wake.json",
+        "arn:aws:s3:::${var.canary.marker_bucket}/beacon-canary/${var.canary.run_id}/claim.json",
+      ], Condition = { StringEquals = { "s3:if-none-match" = "*" } } },
+      ]) : jsonencode([{ Effect = "Deny", Action = "lambda:InvokeFunction", Resource = "*" }])), [
       { Effect = "Allow", Action = ["s3files:CreateMountSession", "s3files:ClientMount", "s3files:ClientWrite"],
       Resource = var.storage.filesystem_arn, Condition = { ArnEquals = { "s3files:AccessPointArn" = var.storage.access_point_arn } } },
       { Effect = "Allow", Action = "s3:ListBucket", Resource = "arn:aws:s3:::${var.storage.linked_bucket}" },
@@ -81,7 +88,7 @@ resource "aws_iam_role_policy" "storage" {
         "arn:aws:s3:::${var.storage.fence_bucket}/${var.installation}/writer.json",
         "arn:aws:s3:::${var.storage.backup_bucket}/${var.installation}/wal/*"
       ], Condition = { StringEquals = { "s3:if-none-match" = "*" } } },
-    ]
+    ])
   })
 }
 
@@ -127,13 +134,25 @@ resource "aws_ecs_task_definition" "beacon" {
       portMappings = [{ containerPort = 8443, protocol = "tcp" }]
       dependsOn    = [{ containerName = "postgres", condition = "HEALTHY" }]
       healthCheck  = { command = ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8443), 2).close()"], interval = 15, retries = 3, startPeriod = 30, timeout = 3 }
-      environment = [for key, value in {
+      environment = [for key, value in merge({
         BEACON_MODE              = "private-api-paused"
         BEACON_DISPATCH_ENABLED  = "false"
         BEACON_PROXY_CA          = var.secrets.proxy_ca_pem
         BEACON_PROXY_FINGERPRINT = var.secrets.proxy_fingerprint
         BEACON_PROJECT_GRANTS    = jsonencode(local.grants)
-      } : { name = key, value = value }]
+        }, local.canary_bound ? {
+        BEACON_ACCOUNT = local.account
+        BEACON_CANARY_CONFIG = jsonencode({
+          project        = var.canary.project
+          run_id         = var.canary.run_id
+          request_id     = var.canary.request_id
+          worker_arn     = local.canary_worker_version_arn
+          function_arn   = var.canary.function_arn
+          alias          = var.canary.alias
+          issuer_key_arn = var.canary.issuer_key_arn
+          fence_bucket   = var.canary.marker_bucket
+        })
+      } : {}) : { name = key, value = value }]
       secrets = [
         { name = "BEACON_SERVER_PEM", valueFrom = var.secrets.server_pem_arn },
         { name = "BEACON_DATABASE_URL", valueFrom = var.secrets.database_url_arn },
