@@ -64,10 +64,15 @@ resource "aws_api_gateway_rest_api_policy" "private" {
       { Effect = "Allow", Principal = { AWS = local.operators }, Action = "execute-api:Invoke", Resource = "execute-api:/*" },
       ], [for project, role in aws_iam_role.worker : {
         Effect = "Allow", Principal = { AWS = role.arn }, Action = "execute-api:Invoke", Resource = jsondecode(local.worker_route_documents[project])
-        }], local.canary_armed ? [{
-        Effect   = "Allow", Principal = { AWS = local.canary_operators }, Action = "execute-api:Invoke",
-        Resource = "${local.canary_route}/wake"
-    }] : [])
+        }], jsondecode(var.canary == null ? "[]" : local.canary_armed ? jsonencode([
+          { Effect = "Allow", Principal = { AWS = local.canary_operators }, Action = "execute-api:Invoke",
+          Resource = "${local.canary_route}/wake" },
+          { Effect = "Deny", Principal = "*", Action = "execute-api:Invoke", NotResource = "${local.canary_route}/wake",
+          Condition = { ArnEquals = { "aws:PrincipalArn" = local.canary_operators } } },
+          ]) : jsonencode([
+          { Effect = "Deny", Principal = "*", Action = "execute-api:Invoke", Resource = "execute-api:/*",
+          Condition = { ArnEquals = { "aws:PrincipalArn" = local.canary_operators } } },
+    ])))
   })
   lifecycle {
     precondition {
@@ -125,7 +130,8 @@ resource "aws_lambda_permission" "gateway" {
 }
 
 resource "aws_lambda_permission" "gateway_canary" {
-  count          = local.canary_armed ? 1 : 0
+  # The enrolled submitter posts the fixture admission before the Worker is armed.
+  count          = var.canary == null ? 0 : 1
   statement_id   = "BeaconPrivateCanaryPOST"
   action         = "lambda:InvokeFunction"
   function_name  = aws_lambda_function.proxy.function_name

@@ -27,8 +27,11 @@ the Worker. Bind its observed numbered version and install the candidate Beacon
 with zero concurrency first. If the paired task changes, stage its replacement
 under the existing owner-controlled stop and writer-grant procedure. Arming
 sets `worker_concurrency=1` for the pinned project version while keeping the
-general dispatch flag false. Return concurrency to zero to close the wake,
-claim and report IAM paths. No schedule or event source is created.
+general dispatch flag false. The proxy integration accepts stage-scoped POST
+during staging so an enrolled submitter can admit the fixture operation at zero
+concurrency. The API explicitly denies the dedicated wake principal at that
+stage. Return concurrency to zero to close the wake, claim and report IAM
+paths. No schedule or event source is created.
 
 Bind one project operator with only `canary_operator`. The existing account
 owner must separately plan the endpoint policy and signed client roles.
