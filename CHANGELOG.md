@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/Jaws-Platform/terraform-aws-release-tooling/compare/v0.2.0...v0.3.0) (2026-12-09)
+
+
+### Features
+
+* **tooling:** stage a private dispatch canary ([bf9e238](https://github.com/Jaws-Platform/terraform-aws-release-tooling/commit/bf9e23861104c3ed9bebf5412fa302bcb8f405fd))
+
 ## [0.2.0](https://github.com/Jaws-Platform/terraform-aws-release-tooling/compare/v0.1.0...v0.2.0) (2026-12-07)
 
 
