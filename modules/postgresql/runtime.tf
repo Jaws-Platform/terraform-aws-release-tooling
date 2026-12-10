@@ -140,6 +140,8 @@ resource "aws_ecs_task_definition" "beacon" {
         BEACON_PROXY_CA          = var.secrets.proxy_ca_pem
         BEACON_PROXY_FINGERPRINT = var.secrets.proxy_fingerprint
         BEACON_PROJECT_GRANTS    = jsonencode(local.grants)
+        }, length(local.ci_publishers) == 0 ? {} : {
+        BEACON_CI_PUBLISHERS = jsonencode(local.ci_publishers)
         }, local.canary_bound ? {
         BEACON_ACCOUNT = local.account
         BEACON_CANARY_CONFIG = jsonencode({

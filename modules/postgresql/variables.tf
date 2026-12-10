@@ -69,15 +69,29 @@ variable "proxy_package" {
 variable "projects" {
   type = map(object({
     operators = map(object({ arn = string, roles = set(string) }))
+    publishers = optional(map(object({
+      role_id           = string
+      role_arn          = string
+      source_repository = string
+      policy_revision   = string
+    })), {})
   }))
   validation {
     condition = length(var.projects) > 0 && alltrue([for project, config in var.projects :
       can(regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$", project)) && length(config.operators) > 0 &&
       alltrue([for id, principal in config.operators : can(regex("^AROA[A-Z0-9]{12,28}$", id)) &&
         can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$", principal.arn)) &&
-      length(principal.roles) > 0 && length(setsubtract(principal.roles, ["reader", "submitter", "canceller", "issuer", "canary_operator"])) == 0])
+      length(principal.roles) > 0 && length(setsubtract(principal.roles, ["reader", "submitter", "canceller", "issuer", "canary_operator"])) == 0]) &&
+      alltrue([for deployment, publisher in config.publishers :
+        can(regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$", deployment)) &&
+        can(regex("^AROA[A-Z0-9]{12,28}$", publisher.role_id)) &&
+        can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$", publisher.role_arn)) &&
+        can(regex("^[0-9]{12}[.]dkr[.]ecr[.][a-z0-9-]+[.]amazonaws[.]com/[a-z0-9]+([._/-][a-z0-9]+)*$", publisher.source_repository)) &&
+        try(split(":", publisher.role_arn)[4] == split(".", publisher.source_repository)[0], false) &&
+        can(regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$", publisher.policy_revision))
+      ])
     ])
-    error_message = "Each project requires exact operator IAM RoleIds and ARNs with permitted API roles."
+    error_message = "Bind exact operator role IDs and each CI publisher role to an enrolled source repository and policy revision."
   }
 }
 
