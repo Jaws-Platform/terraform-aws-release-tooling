@@ -14,7 +14,26 @@ locals {
     for name, project in var.projects : [for operator in values(project.operators) : operator.arn
     if contains(operator.roles, "canary_operator") && name == local.canary_project]
   ]))
-  api_clients  = concat(local.operators, local.canary_operators, [for worker in aws_iam_role.worker : worker.arn])
+  publisher_principals = {
+    for project, config in var.projects : project => distinct([for publisher in values(config.publishers) : publisher.role_arn])
+    if length(config.publishers) > 0
+  }
+  publisher_roles = {
+    for project, config in var.projects : project => toset([for publisher in values(config.publishers) : publisher.role_id])
+  }
+  ci_publishers = {
+    for project, config in var.projects : project => {
+      for operation, publisher in config.publishers : operation => {
+        publisher_role_id = publisher.role_id
+        source_repository = publisher.source_repository
+        policy_revision   = publisher.policy_revision
+      }
+    } if length(config.publishers) > 0
+  }
+  publisher_routes = {
+    for project in keys(local.publisher_principals) : project => "${aws_api_gateway_rest_api.beacon.execution_arn}/${local.stage}/POST/v1/projects/${project}/operations"
+  }
+  api_clients  = distinct(concat(local.operators, local.canary_operators, flatten(values(local.publisher_principals)), [for worker in aws_iam_role.worker : worker.arn]))
   canary_bound = try(var.canary.worker_version != null, false)
   canary_armed = local.canary_bound && try(var.canary.worker_concurrency == 1, false)
   canary_worker_version_arn = local.canary_bound ? format("arn:aws:lambda:%s:%s:function:%s:%s", local.region, local.account,
@@ -33,6 +52,7 @@ locals {
   grants = {
     for project, config in var.projects : project => merge(
       { for id, operator in config.operators : id => sort(tolist(operator.roles)) },
+      { for id in local.publisher_roles[project] : id => ["publisher"] },
       { (aws_iam_role.worker[project].unique_id) = ["worker"] },
     )
   }
@@ -72,9 +92,26 @@ resource "aws_api_gateway_rest_api_policy" "private" {
           ]) : jsonencode([
           { Effect = "Deny", Principal = "*", Action = "execute-api:Invoke", Resource = "execute-api:/*",
           Condition = { ArnEquals = { "aws:PrincipalArn" = local.canary_operators } } },
-    ])))
+          ])), flatten([for project, roles in local.publisher_principals : [
+          { Effect = "Allow", Principal = { AWS = roles }, Action = "execute-api:Invoke", Resource = local.publisher_routes[project] },
+          { Effect = "Deny", Principal = "*", Action = "execute-api:Invoke", NotResource = local.publisher_routes[project],
+          Condition = { ArnEquals = { "aws:PrincipalArn" = roles } } },
+    ]]))
   })
   lifecycle {
+    precondition {
+      condition = (
+        length(setintersection(toset(flatten([for config in values(var.projects) : keys(config.operators)])),
+        toset(flatten([for ids in values(local.publisher_roles) : tolist(ids)])))) == 0 &&
+        length(setintersection(toset(concat(local.operators, local.canary_operators)),
+        toset(flatten(values(local.publisher_principals))))) == 0 &&
+        length(flatten([for ids in values(local.publisher_roles) : tolist(ids)])) ==
+        length(distinct(flatten([for ids in values(local.publisher_roles) : tolist(ids)]))) &&
+        length(flatten(values(local.publisher_principals))) == length(distinct(flatten(values(local.publisher_principals)))) &&
+        (!local.canary_bound || !contains(keys(local.ci_publishers), local.canary_project))
+      )
+      error_message = "CI publisher roles must be distinct from operators and canary projects and exclusive to one project."
+    }
     precondition {
       condition = var.canary == null ? length(local.canary_operators) == 0 : (
         length(local.canary_operators) == 1 &&

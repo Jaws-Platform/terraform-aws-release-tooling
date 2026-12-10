@@ -186,3 +186,38 @@ run "arm_only_the_pinned_canary" {
     error_message = "The armed canary explicitly denies all other routes to the wake principal."
   }
 }
+
+run "scope_ci_publisher_to_project_admission" {
+  command = plan
+  variables {
+    projects = {
+      orchard = {
+        operators = {
+          AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-reader", roles = ["reader"] }
+        }
+        publishers = {
+          release = {
+            role_id           = "AROAABCDEFGHIJKLMN56"
+            role_arn          = "arn:aws:iam::111111111111:role/orchard-publisher"
+            source_repository = "111111111111.dkr.ecr.us-east-1.amazonaws.com/orchard"
+            policy_revision   = "review-1"
+          }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      for effect in ["Allow", "Deny"] : anytrue([
+        for entry in jsondecode(aws_api_gateway_rest_api_policy.private.policy).Statement :
+        entry.Effect == effect && (effect == "Allow" ?
+          try(entry.Resource == "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/orchard/operations" &&
+          contains(entry.Principal.AWS, "arn:aws:iam::111111111111:role/orchard-publisher"), false) :
+          try(entry.NotResource == "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/orchard/operations" &&
+        contains(entry.Condition.ArnEquals["aws:PrincipalArn"], "arn:aws:iam::111111111111:role/orchard-publisher"), false))
+      ])
+    ])
+    error_message = "Publisher must be explicitly allowed on its exact POST and denied on every other API route."
+  }
+}
