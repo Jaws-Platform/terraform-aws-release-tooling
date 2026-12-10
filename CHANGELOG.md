@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/Jaws-Platform/terraform-aws-release-tooling/compare/v0.3.0...v0.4.0) (2026-12-10)
+
+
+### Features
+
+* **tooling:** enroll scoped CI image publishers ([c7d00b5](https://github.com/Jaws-Platform/terraform-aws-release-tooling/commit/c7d00b54819dd6406e2a513d0c572d734b86b67d))
+
 ## [0.3.0](https://github.com/Jaws-Platform/terraform-aws-release-tooling/compare/v0.2.0...v0.3.0) (2026-12-09)
 
 
