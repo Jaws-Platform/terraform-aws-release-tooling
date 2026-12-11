@@ -5,7 +5,6 @@ locals {
   account = data.aws_caller_identity.current.account_id
   region  = data.aws_region.current.region
   stage   = "control"
-  methods = toset(["GET", "POST"])
   operators = distinct(flatten([for project in values(var.projects) : [
     for operator in values(project.operators) : operator.arn if !contains(operator.roles, "canary_operator")
   ]]))
@@ -179,59 +178,17 @@ resource "aws_api_gateway_rest_api_policy" "private" {
   }
 }
 
-resource "aws_api_gateway_resource" "proxy" {
-  rest_api_id = aws_api_gateway_rest_api.beacon.id
-  parent_id   = aws_api_gateway_rest_api.beacon.root_resource_id
-  path_part   = "{proxy+}"
-}
-
-resource "aws_api_gateway_method" "iam" {
-  for_each      = local.methods
-  rest_api_id   = aws_api_gateway_rest_api.beacon.id
-  resource_id   = aws_api_gateway_resource.proxy.id
-  http_method   = each.key
-  authorization = "AWS_IAM"
-}
-
-resource "aws_api_gateway_integration" "proxy" {
-  for_each                = aws_api_gateway_method.iam
-  rest_api_id             = each.value.rest_api_id
-  resource_id             = each.value.resource_id
-  http_method             = each.value.http_method
-  integration_http_method = "POST"
-  type                    = "AWS_PROXY"
-  uri                     = aws_lambda_function.proxy.invoke_arn
-}
-
-resource "aws_lambda_permission" "gateway" {
-  for_each       = local.methods
-  statement_id   = "BeaconPrivateAPI${each.key}"
-  action         = "lambda:InvokeFunction"
-  function_name  = aws_lambda_function.proxy.function_name
-  principal      = "apigateway.amazonaws.com"
-  source_account = local.account
-  source_arn     = "${aws_api_gateway_rest_api.beacon.execution_arn}/${local.stage}/${each.key}/v1/projects/*"
-}
-
-resource "aws_lambda_permission" "gateway_canary" {
-  # The enrolled submitter posts the fixture admission before the Worker is armed.
-  count          = var.canary == null ? 0 : 1
-  statement_id   = "BeaconPrivateCanaryPOST"
-  action         = "lambda:InvokeFunction"
-  function_name  = aws_lambda_function.proxy.function_name
-  principal      = "apigateway.amazonaws.com"
-  source_account = local.account
-  source_arn     = "${aws_api_gateway_rest_api.beacon.execution_arn}/${local.stage}/POST/*"
-}
-
 resource "aws_api_gateway_deployment" "beacon" {
   rest_api_id = aws_api_gateway_rest_api.beacon.id
   triggers = {
     configuration = sha256(jsonencode({
-      routes = aws_api_gateway_integration.proxy
-      policy = aws_api_gateway_rest_api_policy.private.policy
+      paths   = local.private_routes
+      methods = aws_api_gateway_method.private
+      routes  = aws_api_gateway_integration.private
+      policy  = aws_api_gateway_rest_api_policy.private.policy
     }))
   }
+  depends_on = [aws_lambda_permission.private]
   lifecycle { create_before_destroy = true }
 }
 
