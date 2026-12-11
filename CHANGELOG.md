@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/Jaws-Platform/terraform-aws-release-tooling/compare/v0.6.0...v0.6.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **tooling:** use explicit private beacon worker routes ([#17](https://github.com/Jaws-Platform/terraform-aws-release-tooling/issues/17)) ([6431cc3](https://github.com/Jaws-Platform/terraform-aws-release-tooling/commit/6431cc386378d098f6552eff3f1d1259853af63f))
+
 ## [0.6.0](https://github.com/Jaws-Platform/terraform-aws-release-tooling/compare/v0.5.0...v0.6.0) (2026-12-11)
 
 
