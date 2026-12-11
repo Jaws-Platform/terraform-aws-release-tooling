@@ -12,6 +12,12 @@ The ECS desired count defaults to zero. Project Worker concurrency is zero and t
 - Set the database URL secret to the `beacon_runtime` role on `127.0.0.1`. Supply a server PEM with the private Cloud Map hostname, the proxy client CA and exact leaf SHA-256 fingerprint. Store `server_ca` and `client_pem` in the proxy Secrets Manager JSON. Only the proxy role reads its client private key. The task receives its own server key and database login.
 - Map operator IAM roles by both ARN and the unique `RoleId`. Each registered principal needs only its intended API scope. Deny client principals direct Lambda invocation of the proxy and access to its role, configuration, certificate and secrets. Check existing identity policies and permission boundaries. An IAM principal that can invoke the proxy directly can submit a fabricated gateway event, so no arrival from a client role is allowed. The module denies direct proxy invocation to the Worker and task roles.
 
+## Hosted CI release submission
+
+Set `public_admission = true` on the exact entry in `projects[project].publishers[deployment]` to accept release requests from hosted CI. Leave it unset for a private-only publisher. Once enabled, `public_beacon_api` supplies the execution ARN and stage to the CI publisher module. When enrolling from scratch, create the role against the private endpoint first, bind its immutable role ID here, then update the role and CI binding to the public endpoint.
+
+The regional API exposes only `POST /v1/projects/{project}/operations` for each opted-in project. API Gateway requires AWS IAM authentication and allows only the enrolled public publisher roles for that project. The existing Lambda proxy verifies the gateway and forwards the verified IAM principal over mutual TLS. Beacon checks the original project, role ID, deployment, repository and policy revision and returns the durable operation ID. The task and Worker routes remain private. The public entry point adds no always-on compute.
+
 ## Owner bootstrap and recovery
 
 1. With ECS desired count zero, bootstrap the reviewed PostgreSQL image in a one-off private task using the exact empty mount, separate owner credentials, `BEACON_STORAGE_MODE=bootstrap`, and a new writer grant. Save the database identity and bootstrap results in protected receipts. The service only uses `reopen` and refuses startup if the mount, installation marker or PostgreSQL identity differs.

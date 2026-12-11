@@ -12,8 +12,9 @@ from tempfile import TemporaryDirectory
 import boto3
 
 
-PATH = re.compile(r"/v1/projects/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/operations"
-                  r"(?:/[a-f0-9-]{36}(?:/(?:events|cancel|approval|claim|report))?)?")
+PROJECT_OPERATIONS = r"/v1/projects/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/operations"
+ADMISSION = re.compile(PROJECT_OPERATIONS)
+PATH = re.compile(PROJECT_OPERATIONS + r"(?:/[a-f0-9-]{36}(?:/(?:events|cancel|approval|claim|report))?)?")
 CANARY = re.compile(r"/v1/projects/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/operations/"
                     r"[a-f0-9-]{36}/canary/(?P<action>wake|claim|report)")
 PRINCIPAL = re.compile(r"AROA[A-Z0-9]{12,28}:[A-Za-z0-9_+=,.@-]{2,64}")
@@ -41,11 +42,17 @@ def handler(event, _context):
     request = event.get("requestContext", {})
     identity = request.get("identity", {})
     principal = identity.get("caller") or ""
-    if (request.get("apiId") != os.environ["API_ID"] or request.get("stage") != os.environ["API_STAGE"]
-            or identity.get("vpceId") != os.environ["API_ENDPOINT"] or not PRINCIPAL.fullmatch(principal)):
+    public_api = os.environ.get("PUBLIC_API_ID")
+    is_public = bool(public_api and request.get("apiId") == public_api)
+    is_private = (request.get("apiId") == os.environ["API_ID"]
+                  and identity.get("vpceId") == os.environ["API_ENDPOINT"])
+    if (not (is_private or is_public) or request.get("stage") != os.environ["API_STAGE"]
+            or not PRINCIPAL.fullmatch(principal)):
         return response(403, "forbidden")
 
     method, path = event.get("httpMethod"), event.get("path", "")
+    if is_public and (method != "POST" or not ADMISSION.fullmatch(path)):
+        return response(404, "route_not_found")
     canary = CANARY.fullmatch(path) if method == "POST" else None
     if method not in {"GET", "POST"} or not (PATH.fullmatch(path) or canary) or event.get("queryStringParameters"):
         return response(404, "route_not_found")

@@ -92,6 +92,7 @@ run "private_paused_defaults" {
   assert {
     condition = (
       toset(one(aws_api_gateway_rest_api.beacon.endpoint_configuration).types) == toset(["PRIVATE"]) &&
+      length(aws_api_gateway_rest_api.public) == 0 && output.public_beacon_api == null &&
       alltrue([for route in aws_api_gateway_method.iam : route.authorization == "AWS_IAM"]) &&
       one(one(aws_ecs_task_definition.beacon.volume).s3files_volume_configuration).access_point_arn == var.storage.access_point_arn
     )
@@ -219,6 +220,67 @@ run "scope_ci_publisher_to_project_admission" {
       ])
     ])
     error_message = "Publisher must be explicitly allowed on its exact POST and denied on every other API route."
+  }
+}
+
+run "publishers_opt_in_to_scoped_public_admission" {
+  command = plan
+
+  override_resource {
+    target = aws_api_gateway_rest_api.public[0]
+    values = { execution_arn = "arn:aws:execute-api:us-east-1:000000000000:publicfixture" }
+  }
+
+  variables {
+    projects = {
+      orchard = {
+        operators = {
+          AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-reader", roles = ["reader"] }
+        }
+        publishers = {
+          release = {
+            role_id           = "AROAABCDEFGHIJKLMN56"
+            role_arn          = "arn:aws:iam::111111111111:role/orchard-hosted"
+            source_repository = "111111111111.dkr.ecr.us-east-1.amazonaws.com/orchard"
+            policy_revision   = "review-1"
+            public_admission  = true
+          }
+          internal = {
+            role_id           = "AROAABCDEFGHIJKLMN78"
+            role_arn          = "arn:aws:iam::111111111111:role/orchard-private"
+            source_repository = "111111111111.dkr.ecr.us-east-1.amazonaws.com/orchard-internal"
+            policy_revision   = "review-1"
+          }
+        }
+      }
+      weather = {
+        operators = {
+          AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-reader", roles = ["reader"] }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      toset(one(aws_api_gateway_rest_api.public[0].endpoint_configuration).types) == toset(["REGIONAL"]) &&
+      toset(keys(aws_api_gateway_method.public_submit)) == toset(["orchard"]) &&
+      aws_api_gateway_method.public_submit["orchard"].http_method == "POST" &&
+      aws_api_gateway_method.public_submit["orchard"].authorization == "AWS_IAM" &&
+      aws_api_gateway_integration.public_submit["orchard"].uri == aws_lambda_function.proxy.invoke_arn &&
+      aws_lambda_permission.public_submit["orchard"].source_arn == "arn:aws:execute-api:us-east-1:000000000000:publicfixture/control/POST/v1/projects/orchard/operations" &&
+      aws_ecs_service.beacon.desired_count == 0 && !one(aws_ecs_service.beacon.network_configuration).assign_public_ip
+    )
+    error_message = "Hosted CI has one authenticated release route through the existing proxy and private task."
+  }
+
+  assert {
+    condition = alltrue([
+      for entry in jsondecode(aws_api_gateway_rest_api_policy.public[0].policy).Statement :
+      entry.Resource == aws_lambda_permission.public_submit["orchard"].source_arn &&
+      toset(try(entry.Principal.AWS, entry.Condition.ArnNotEquals["aws:PrincipalArn"])) == toset(["arn:aws:iam::111111111111:role/orchard-hosted"])
+    ]) && length(jsondecode(aws_api_gateway_rest_api_policy.public[0].policy).Statement) == 2
+    error_message = "The hosted publisher alone can call its exact route, including against principals with same-account identity grants."
   }
 }
 

@@ -76,6 +76,6 @@ variable "beacon_api" {
   validation {
     condition = (can(regex("^arn:aws:execute-api:[a-z0-9-]+:[0-9]{12}:[a-z0-9]+$", var.beacon_api.execution_arn)) &&
     can(regex("^[A-Za-z0-9_-]{1,128}$", var.beacon_api.stage)))
-    error_message = "Use the exact private Beacon execution ARN and stage."
+    error_message = "Use the exact enrolled Beacon execution ARN and stage."
   }
 }

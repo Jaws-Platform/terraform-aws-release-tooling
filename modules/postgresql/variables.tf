@@ -74,6 +74,7 @@ variable "projects" {
       role_arn          = string
       source_repository = string
       policy_revision   = string
+      public_admission  = optional(bool, false)
     })), {})
   }))
   validation {
