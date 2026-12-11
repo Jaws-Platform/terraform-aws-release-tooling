@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.0](https://github.com/Jaws-Platform/terraform-aws-release-tooling/compare/v0.5.0...v0.6.0) (2026-12-11)
+
+
+### Features
+
+* **tooling:** add authenticated public beacon admission ([8a87541](https://github.com/Jaws-Platform/terraform-aws-release-tooling/commit/8a87541c6535b9b50edf5f6a26adb9f97fc0a80e))
+
+
+### Bug Fixes
+
+* **tooling:** enforce consistent public admission for shared publishers ([51cb1e6](https://github.com/Jaws-Platform/terraform-aws-release-tooling/commit/51cb1e6fc4e87cb21addb5a208d2a7ad43739541))
+
 ## [0.5.0](https://github.com/Jaws-Platform/terraform-aws-release-tooling/compare/v0.4.0...v0.5.0) (2026-12-11)
 
 
