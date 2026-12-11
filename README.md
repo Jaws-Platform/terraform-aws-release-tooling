@@ -1,41 +1,43 @@
-[![JWall Engineering](https://raw.githubusercontent.com/JWall-Engineering/jwall-engineering-branding/main/assets/banner/jwall-engineering-readme-banner.png)](https://github.com/JWall-Engineering)
+# AWS release tooling
 
-# repository-template
+This OpenTofu module installs one Linux x86_64 Beacon task on ECS Fargate, a protected DynamoDB release table, and an image-based Lambda worker for each supplied project. Use the [foundation submodule](modules/foundation) to provision a worker registry and a private network, or supply a verified network and image from your own tooling account. The caller configures the AWS provider and owns the state backend. The [standalone example](examples/standalone) runs without Core.
 
-[![GitHub release](https://img.shields.io/github/v/release/JWall-Engineering/repository-template?label=release)](https://github.com/JWall-Engineering/repository-template/releases/latest)
-[![CI](https://github.com/JWall-Engineering/repository-template/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/JWall-Engineering/repository-template/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/JWall-Engineering/repository-template/blob/main/LICENSE)
+For the paired Fargate task, private IAM API, and paused PostgreSQL-backed Worker, see [PostgreSQL Tooling](modules/postgresql/README.md).
 
-The standard every one of my projects starts from: how its GitHub organization is set up, how each repository in it works, and a working copy of every file those rules call for. The repository follows its own conventions, so what's here is known to pass its own CI.
+## Requirements
 
-## The conventions
+- OpenTofu 1.13.11 and AWS provider 6.73.0.
+- A provider authenticated to the selected commercial AWS account and Region. Set `allowed_account_ids` in the calling root as well as passing `tooling_account` here.
+- Private Fargate subnets and security groups in one VPC. The task receives no public IP. Verify outbound connectivity from those subnets to the services the configuration uses, including ECR Public if using the public Beacon image.
+- Beacon and Worker image digests verified by the installer. Worker uses private ECR in the function's Region. Grant the install principal and Lambda image retrieval for the exact repository. [AWS Lambda image requirements](https://docs.aws.amazon.com/lambda/latest/dg/images-create.html)
 
-| Document | Covers |
+## Inputs
+
+| Input | Meaning |
 | --- | --- |
-| [organization-conventions.md](organization-conventions.md) | When a project gets its own GitHub organization, naming, the standard `.github` and `<project>-branding` repositories, the per-organization release bot and organization secrets, Jaws for all cloud infrastructure, and the new organization checklist |
-| [repository-conventions.md](repository-conventions.md) | One-line Conventional Commits with a shared set of types and a per-repository set of scopes, commitlint, pull requests, issues, merging, CI, Jaws, Release Please, the README header, and the new repository checklist |
-| [ways-of-working.md](ways-of-working.md) | How work moves: an issue for everything, one GitHub Projects board per organization with the statuses `BACKLOG`, `IN PROGRESS`, `BLOCKED` and `DONE`, assignees, and how coding agents take part through the label-driven tasks in `ai-automation` |
+| `tooling_account`, `region` | Expected account and Region, checked against the provider. |
+| `subnet_ids`, `security_group_ids` | Verified IDs for Beacon's network attachment. |
+| `cluster_name`, `service_name`, `table_name` | Explicit cluster, ECS service and task family, and release table names. |
+| `task_execution_role_name`, `beacon_role_name` | Distinct IAM roles for image pull and task permissions. |
+| `beacon_image`, `worker_image` | Complete ECR image URIs pinned by digest. Beacon may use ECR Public. |
+| `projects` | Map of project labels to `function_name` and `role_name`. Supply a release project or the isolated qualification worker. |
+| `qualification` | Optional object with `project_name`, `function_name`, `role_name`, `queue_name`, `audit_bucket_name`, `trail_name` and literal `audit_prefix`. |
+| `permissions_boundaries` | Existing IAM policy ARNs in the tooling account. `task_execution` and `beacon` are optional strings and `workers` maps project labels to ARNs. |
 
-## The files a new repository copies
+Beacon can query the configured partitions and invoke their exact function ARNs. Ordinary workers can read their own partition. The caller manages any additional authority and dependencies for regular release admission and deployment.
 
-| Path | What it is |
-| --- | --- |
-| `commitlint.config.mjs` | The shared types and this repository's `SCOPES`; replace the scopes with the new repository's own |
-| `tools/commitlint/` | The local rules `only-coauthor-trailers`, `single-scope` and `subject-lowercase`, with unit tests, and the scopes drift test |
-| `tools/workflows/` | The check that every action under `.github/` is pinned to a full commit SHA with its version beside it, with unit tests |
-| `tests/commitlint/`, `scripts/test-commitlint.sh` | Fixture messages that must pass or fail, and their runner |
-| `package.json`, `.pre-commit-config.yaml` | commitlint and the local `commit-msg` hook |
-| `.github/workflows/ci.yml` | The `commitlint` and `commitlint-rules` jobs, never on `edited` |
-| `.github/workflows/pr-title.yml` | The `pr-title` job, the only one that runs when a pull request is edited |
-| `.github/workflows/release-please.yml`, `release-please-config.json`, `.release-please-manifest.json`, `version.txt` | Release Please with the release bot |
-| `.github/pull_request_template.md` | The one pull request template |
-| `.github/ISSUE_TEMPLATE/` | The Bug, Feature and Task forms, with blank issues off |
-| `.github/dependabot.yml`, `.github/CODEOWNERS` | Weekly updates as `chore(deps)`, and the owner |
-| `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `LICENSE` | The rules for agents and people, and the MIT license |
-| `scripts/apply-repo-settings.sh` | Merge settings, labels and the `main` ruleset, through the GitHub API |
+## Isolated wake qualification
 
-The three conventions documents, this README and `CHANGELOG.md` belong to this repository only; a new repository writes its own README and lets Release Please create its changelog.
+Choose a separate project label and a same-account private Worker image. Supply boundaries for Beacon, task execution, and the qualification worker. Each boundary must permit its corresponding scoped identity policy. The task execution role writes only its configured log stream and, for a private Beacon image, can pull from the exact image repository. Beacon queries the selected partitions and invokes only their named workers. The qualification worker reads only its partition, updates only its progress attributes, reads its exact image repository, writes its log streams, and sends successful invocation receipts to its configured queue. The module gives it no deployment role or authority for other partitions.
 
-What changed in each version of the conventions is in [CHANGELOG.md](CHANGELOG.md), which Release Please writes from the commits; pin a project to a [release](https://github.com/JWall-Engineering/repository-template/releases) when it needs to say which version of the conventions it follows.
+The task and worker log groups retain logs for 30 days. The encrypted queue retains successful receipts for seven days. Use an account-regional audit bucket name ending in `-<account>-<region>-an`. The private bucket retains audit events for 90 days. A regional CloudTrail selects Lambda `Invoke` data events for only the qualification function and binds S3 delivery to the exact trail. The module creates the trail with logging disabled. After apply, use a scoped operator to read the installed selectors and confirm they match the planned function, start logging on the exact trail ARN, and verify its status before seeding the check. [Pinned provider create order](https://github.com/hashicorp/terraform-provider-aws/blob/v6.73.0/internal/service/cloudtrail/trail.go#L338-L352)
 
-Contribution rules are in [CONTRIBUTING.md](CONTRIBUTING.md); the rules for coding agents are in [AGENTS.md](AGENTS.md).
+Use a separate preauthorized check operator and an isolated partition without an active deployment policy. Verify the running task's exact image digest and Lambda's resolved private image digest. Seed a controlled due release, correlate the task role invocation and receipt with its recorded hold for missing policy, then conditionally clear the schedule. Keep check records, state, actual plans and case-specific inputs in the caller's private workspace. [Qualification procedure and offline renderer](examples/qualified)
+
+## Outputs
+
+The module returns `release_table_name`, `release_table_arn`, `worker_function_arns` by project, `beacon_cluster_name` and `beacon_service_name`. The optional `qualification` output includes the exact project, function, receipt queue, audit trail, bucket, prefix and log group identifiers.
+
+## Verification
+
+Run `tofu init -backend=false`, `tofu validate`, and `tofu test` from the module root. The tests use a mock AWS provider and create no AWS infrastructure. When adopting an existing installation, review each state address move against a recoverable copy of the original state before applying any migration.

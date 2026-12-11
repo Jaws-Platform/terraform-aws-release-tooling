@@ -1,1 +1,1 @@
-feat(templates,workflows): add the issue forms and their labels
+feat(bucket,workflows): add the issue forms and their labels

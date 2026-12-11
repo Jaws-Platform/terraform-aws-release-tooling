@@ -1,1 +1,1 @@
-feat(api): add the organization conventions
+feat(api): add the release foundation

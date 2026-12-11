@@ -7,15 +7,14 @@
 #
 #   scripts/apply-repo-settings.sh [owner/repo]
 #
-# IS_TEMPLATE=true also marks the repository as a template repository; this
-# repository is one, project repositories are not.
+# IS_TEMPLATE defaults to false for this module repository.
 set -euo pipefail
 
-REPO="${1:-JWall-Engineering/repository-template}"
+REPO="${1:-Jaws-Platform/terraform-aws-release-tooling}"
 IS_TEMPLATE="${IS_TEMPLATE:-false}"
 
 # Every job in .github/workflows/ci.yml and pr-title.yml. Add the repository's own jobs here.
-REQUIRED_CHECKS=(commitlint pr-title commitlint-rules)
+REQUIRED_CHECKS=(commitlint pr-title commitlint-rules module-tests)
 
 echo "==> Merge methods, squash commit format, auto-delete head branches ($REPO)"
 gh api -X PATCH "repos/$REPO" \
