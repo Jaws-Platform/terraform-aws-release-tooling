@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/Jaws-Platform/terraform-aws-release-tooling/compare/v0.4.0...v0.5.0) (2026-12-11)
+
+
+### Features
+
+* **tooling:** scope private ssm qualification activation ([55c936f](https://github.com/Jaws-Platform/terraform-aws-release-tooling/commit/55c936fe758513f75c8df8e216cc1d52f9fc6cee))
+
 ## [0.4.0](https://github.com/Jaws-Platform/terraform-aws-release-tooling/compare/v0.3.0...v0.4.0) (2026-12-10)
 
 
