@@ -44,3 +44,22 @@ marker bucket whose policy allows the Beacon role to conditionally create only
 this run's two marker keys and disallows their replacement or deletion for the
 recovery window. The exact issuer key policy, provider trust, fixture function,
 versions, base revision and final plan approval are supplied by the caller.
+
+## Private SSM qualification
+
+An optional `ssm_qualifications` entry binds one CI deployment to a separate
+workload account, its stage-local registry, one managed instance and three
+pinned SSM documents. The workload role and target must already be
+enrolled. Each document pin uses the AWS-generated SHA-256 and its numeric
+version. An offline predecessor must be available on the target.
+
+Stage with `enabled = false` and record the resulting `ssm_worker_versions`
+value and the exact binding. The staged Worker has no provider authority or
+concurrency. Activate in a separate reviewed plan with that exact
+`worker_version` and `enabled = true`. The active controller can wake only
+the recorded Worker version. That Worker can use its project's claim/report
+routes and assume only the bound deployment role. The workload role still
+needs trust and permissions scoped to that instance and those documents.
+Enroll the exact publisher and Worker methods in the VPC endpoint policy
+managed by the network owner. Review any existing PostgreSQL writer handoff
+separately before applying runtime task changes.

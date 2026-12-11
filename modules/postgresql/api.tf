@@ -40,13 +40,49 @@ locals {
   aws_iam_role.worker[local.canary_project].name, var.canary.worker_version) : ""
   canary_route = "${aws_api_gateway_rest_api.beacon.execution_arn}/${local.stage}/POST/v1/projects/${local.canary_project}/operations/*/canary"
 
+  ssm_enrolled = {
+    for project, route in var.ssm_qualifications : project => route
+    if try(local.ci_publishers[project][route.deployment].source_repository != "", false)
+  }
+  ssm_worker_names = {
+    for project, route in local.ssm_enrolled :
+    project => format("arn:aws:lambda:%s:%s:function:%s", local.region, local.account, aws_iam_role.worker[project].name)
+  }
+  ssm_worker_bindings = {
+    for project, route in local.ssm_enrolled : project => jsonencode({
+      project             = project
+      deployment          = route.deployment
+      account_id          = route.account_id
+      target              = route.target
+      smoke_document      = route.smoke_document
+      source_repository   = local.ci_publishers[project][route.deployment].source_repository
+      policy_revision     = local.ci_publishers[project][route.deployment].policy_revision
+      worker_function_arn = local.ssm_worker_names[project]
+      worker_role_id      = aws_iam_role.worker[project].unique_id
+    })
+  }
+  ssm_active = {
+    for project, route in local.ssm_enrolled : project => {
+      deployment     = route.deployment
+      worker_arn     = format("%s:%s", local.ssm_worker_names[project], route.worker_version)
+      binding_digest = format("sha256:%s", sha256(local.ssm_worker_bindings[project]))
+    } if route.enabled
+  }
+  ssm_worker_routes = {
+    for project in keys(local.ssm_active) : project => [
+      for action in ["claim", "report"] :
+      "${aws_api_gateway_rest_api.beacon.execution_arn}/${local.stage}/POST/v1/projects/${project}/operations/*/${action}"
+    ]
+  }
+
   worker_routes = {
     for project in keys(var.projects) : project => "${aws_api_gateway_rest_api.beacon.execution_arn}/${local.stage}/GET/v1/projects/${project}/operations/*"
   }
   worker_route_documents = {
     for project, read in local.worker_routes : project => (
       local.canary_armed && project == local.canary_project ?
-      jsonencode([read, "${local.canary_route}/claim", "${local.canary_route}/report"]) : jsonencode(read)
+      jsonencode([read, "${local.canary_route}/claim", "${local.canary_route}/report"]) :
+      contains(keys(local.ssm_active), project) ? jsonencode(concat([read], local.ssm_worker_routes[project])) : jsonencode(read)
     )
   }
   grants = {
@@ -111,6 +147,17 @@ resource "aws_api_gateway_rest_api_policy" "private" {
         (!local.canary_bound || !contains(keys(local.ci_publishers), local.canary_project))
       )
       error_message = "CI publisher roles must be distinct from operators and canary projects and exclusive to one project."
+    }
+    precondition {
+      condition = (
+        length(local.ssm_enrolled) == length(var.ssm_qualifications) &&
+        alltrue([for project, route in local.ssm_enrolled :
+          project != local.canary_project && route.account_id != local.account &&
+          startswith(local.ci_publishers[project][route.deployment].source_repository,
+          format("%s.dkr.ecr.%s.amazonaws.com/", route.account_id, route.target.region))
+        ])
+      )
+      error_message = "Each private SSM qualification requires a distinct workload account and the enrolled publisher repository for the exact project and deployment."
     }
     precondition {
       condition = var.canary == null ? length(local.canary_operators) == 0 : (
@@ -294,6 +341,9 @@ resource "aws_iam_role_policy" "worker" {
       { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.worker[each.key].arn}:*" },
       ], local.canary_armed && each.key == local.canary_project ? [
       { Effect = "Allow", Action = "sts:AssumeRole", Resource = var.canary.provider_role_arn }
+      ] : [], contains(keys(local.ssm_active), each.key) ? [
+      { Effect = "Allow", Action = "sts:AssumeRole", Resource = local.ssm_enrolled[each.key].target.deployment_role },
+      { Effect = "Deny", Action = "sts:AssumeRole", NotResource = local.ssm_enrolled[each.key].target.deployment_role }
     ] : [])
   })
 }
@@ -306,16 +356,16 @@ resource "aws_lambda_function" "worker" {
   image_uri                      = var.images.worker
   architectures                  = ["arm64"]
   memory_size                    = 128
-  timeout                        = 12
-  publish                        = each.key == local.canary_project
-  reserved_concurrent_executions = each.key == local.canary_project ? var.canary.worker_concurrency : 0
+  timeout                        = contains(keys(local.ssm_enrolled), each.key) ? 120 : 12
+  publish                        = each.key == local.canary_project || contains(keys(local.ssm_enrolled), each.key)
+  reserved_concurrent_executions = each.key == local.canary_project ? var.canary.worker_concurrency : contains(keys(local.ssm_active), each.key) ? 1 : 0
   vpc_config {
     subnet_ids         = var.network.subnets
     security_group_ids = [var.network.egress_security_group]
   }
   environment {
     variables = merge({
-      JAWS_WORKER_MODE        = each.key == local.canary_project ? "private-api-canary" : "private-api-paused"
+      JAWS_WORKER_MODE        = each.key == local.canary_project ? "private-api-canary" : contains(keys(local.ssm_enrolled), each.key) ? "private-api-ssm" : "private-api-paused"
       BEACON_DISPATCH_ENABLED = "false"
       PROJECT                 = each.key
       BEACON_URL              = aws_api_gateway_stage.beacon.invoke_url
@@ -326,9 +376,15 @@ resource "aws_lambda_function" "worker" {
       JAWS_CANARY_ALIAS             = var.canary.alias
       JAWS_CANARY_PROVIDER_ROLE     = var.canary.provider_role_arn
       JAWS_CANARY_ISSUER_PUBLIC_KEY = var.canary.issuer_public_key
+      } : {}, contains(keys(local.ssm_enrolled), each.key) ? {
+      JAWS_SSM_BINDING = local.ssm_worker_bindings[each.key]
     } : {})
   }
   lifecycle {
+    postcondition {
+      condition     = contains(keys(local.ssm_active), each.key) ? self.version == local.ssm_enrolled[each.key].worker_version : true
+      error_message = "Enable SSM qualification only for the exact Worker version previously staged and reviewed."
+    }
     postcondition {
       condition     = each.key != local.canary_project || !local.canary_bound ? true : self.version == var.canary.worker_version
       error_message = "Arm only the exact numbered Worker previously staged and reviewed."
@@ -343,4 +399,10 @@ output "beacon_url" {
 
 output "canary_worker_version" {
   value = var.canary == null ? null : aws_lambda_function.worker[local.canary_project].version
+}
+
+output "ssm_worker_versions" {
+  value = {
+    for project in keys(local.ssm_enrolled) : project => aws_lambda_function.worker[project].version
+  }
 }

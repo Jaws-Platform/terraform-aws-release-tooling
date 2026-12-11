@@ -12,6 +12,8 @@ locals {
   registry_repositories = compact([for image in [var.images.beacon, var.images.postgres] : try(
     "arn:aws:ecr:${local.region}:${local.account}:repository/${regex("^[^/]+/(.+)@sha256:", image)[0]}", "")
   ])
+  ssm_wake_versions = sort([for route in values(local.ssm_active) : route.worker_arn])
+  wake_versions     = concat(local.canary_armed ? [local.canary_worker_version_arn] : [], local.ssm_wake_versions)
   database_environment = {
     BEACON_ACCOUNT            = local.account
     BEACON_INSTALLATION       = var.installation
@@ -69,25 +71,31 @@ resource "aws_iam_role_policy" "storage" {
   role = aws_iam_role.task.id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = concat(jsondecode(local.canary_armed ? jsonencode([
-      { Effect = "Deny", Action = "lambda:InvokeFunction", NotResource = local.canary_worker_version_arn },
-      { Effect = "Allow", Action = "lambda:InvokeFunction", Resource = local.canary_worker_version_arn },
-      { Effect = "Allow", Action = "kms:Verify", Resource = var.canary.issuer_key_arn },
-      { Effect = "Allow", Action = "s3:PutObject", Resource = [
-        "arn:aws:s3:::${var.canary.marker_bucket}/beacon-canary/${var.canary.run_id}/wake.json",
-        "arn:aws:s3:::${var.canary.marker_bucket}/beacon-canary/${var.canary.run_id}/claim.json",
-      ], Condition = { StringEquals = { "s3:if-none-match" = "*" } } },
-      ]) : jsonencode([{ Effect = "Deny", Action = "lambda:InvokeFunction", Resource = "*" }])), [
-      { Effect = "Allow", Action = ["s3files:CreateMountSession", "s3files:ClientMount", "s3files:ClientWrite"],
-      Resource = var.storage.filesystem_arn, Condition = { ArnEquals = { "s3files:AccessPointArn" = var.storage.access_point_arn } } },
-      { Effect = "Allow", Action = "s3:ListBucket", Resource = "arn:aws:s3:::${var.storage.linked_bucket}" },
-      { Effect = "Allow", Action = ["s3:GetObject", "s3:GetObjectVersion"], Resource = "arn:aws:s3:::${var.storage.linked_bucket}/*" },
-      { Effect = "Deny", Action = ["s3:PutObject*", "s3:DeleteObject*"], Resource = "arn:aws:s3:::${var.storage.linked_bucket}/*" },
-      { Effect = "Allow", Action = "s3:GetObject", Resource = "arn:aws:s3:::${var.storage.backup_bucket}/${var.installation}/wal/*" },
-      { Effect = "Allow", Action = "s3:PutObject", Resource = [
-        "arn:aws:s3:::${var.storage.fence_bucket}/${var.installation}/writer.json",
-        "arn:aws:s3:::${var.storage.backup_bucket}/${var.installation}/wal/*"
-      ], Condition = { StringEquals = { "s3:if-none-match" = "*" } } },
+    Statement = concat(
+      jsondecode(length(local.ssm_wake_versions) > 0 ? jsonencode([
+        { Effect = "Deny", Action = "lambda:InvokeFunction", NotResource = local.wake_versions },
+        { Effect = "Allow", Action = "lambda:InvokeFunction", Resource = local.wake_versions },
+        ]) : local.canary_armed ? jsonencode([
+        { Effect = "Deny", Action = "lambda:InvokeFunction", NotResource = local.canary_worker_version_arn },
+        { Effect = "Allow", Action = "lambda:InvokeFunction", Resource = local.canary_worker_version_arn },
+      ]) : jsonencode([{ Effect = "Deny", Action = "lambda:InvokeFunction", Resource = "*" }])),
+      jsondecode(local.canary_armed ? jsonencode([
+        { Effect = "Allow", Action = "kms:Verify", Resource = var.canary.issuer_key_arn },
+        { Effect = "Allow", Action = "s3:PutObject", Resource = [
+          "arn:aws:s3:::${var.canary.marker_bucket}/beacon-canary/${var.canary.run_id}/wake.json",
+          "arn:aws:s3:::${var.canary.marker_bucket}/beacon-canary/${var.canary.run_id}/claim.json",
+        ], Condition = { StringEquals = { "s3:if-none-match" = "*" } } },
+        ]) : "[]"), [
+        { Effect = "Allow", Action = ["s3files:CreateMountSession", "s3files:ClientMount", "s3files:ClientWrite"],
+        Resource = var.storage.filesystem_arn, Condition = { ArnEquals = { "s3files:AccessPointArn" = var.storage.access_point_arn } } },
+        { Effect = "Allow", Action = "s3:ListBucket", Resource = "arn:aws:s3:::${var.storage.linked_bucket}" },
+        { Effect = "Allow", Action = ["s3:GetObject", "s3:GetObjectVersion"], Resource = "arn:aws:s3:::${var.storage.linked_bucket}/*" },
+        { Effect = "Deny", Action = ["s3:PutObject*", "s3:DeleteObject*"], Resource = "arn:aws:s3:::${var.storage.linked_bucket}/*" },
+        { Effect = "Allow", Action = "s3:GetObject", Resource = "arn:aws:s3:::${var.storage.backup_bucket}/${var.installation}/wal/*" },
+        { Effect = "Allow", Action = "s3:PutObject", Resource = [
+          "arn:aws:s3:::${var.storage.fence_bucket}/${var.installation}/writer.json",
+          "arn:aws:s3:::${var.storage.backup_bucket}/${var.installation}/wal/*"
+        ], Condition = { StringEquals = { "s3:if-none-match" = "*" } } },
     ])
   })
 }
@@ -142,6 +150,9 @@ resource "aws_ecs_task_definition" "beacon" {
         BEACON_PROJECT_GRANTS    = jsonencode(local.grants)
         }, length(local.ci_publishers) == 0 ? {} : {
         BEACON_CI_PUBLISHERS = jsonencode(local.ci_publishers)
+        }, length(local.ssm_active) == 0 ? {} : {
+        AWS_DEFAULT_REGION = local.region
+        BEACON_SSM_ROUTES  = jsonencode(local.ssm_active)
         }, local.canary_bound ? {
         BEACON_ACCOUNT = local.account
         BEACON_CANARY_CONFIG = jsonencode({

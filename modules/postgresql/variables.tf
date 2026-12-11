@@ -134,3 +134,37 @@ variable "canary" {
     error_message = "Canary requires a named run, exact target and signer inputs, and zero concurrency before a numbered Worker is pinned."
   }
 }
+
+variable "ssm_qualifications" {
+  description = "Optional single-target offline CI qualification routes. Stage each Worker at zero concurrency, then enable its exact reviewed published version."
+  type = map(object({
+    deployment = string
+    account_id = string
+    target = object({
+      region           = string
+      instance_id      = string
+      deployment_role  = string
+      observe_document = object({ arn = string, version = string, sha256 = string })
+      apply_document   = object({ arn = string, version = string, sha256 = string })
+    })
+    smoke_document = object({ arn = string, version = string, sha256 = string })
+    worker_version = optional(string)
+    enabled        = optional(bool, false)
+  }))
+  default = {}
+  validation {
+    condition = alltrue([for route in values(var.ssm_qualifications) :
+      can(regex("^[0-9]{12}$", route.account_id)) &&
+      can(regex("^[a-z][a-z0-9-]+-[0-9]+$", route.target.region)) &&
+      can(regex("^i-([0-9a-f]{8}|[0-9a-f]{17})$", route.target.instance_id)) &&
+      can(regex("^arn:aws:iam::${route.account_id}:role/[A-Za-z0-9_+=,.@/-]+$", route.target.deployment_role)) &&
+      length(distinct([route.target.observe_document.arn, route.target.apply_document.arn, route.smoke_document.arn])) == 3 &&
+      alltrue([for document in [route.target.observe_document, route.target.apply_document, route.smoke_document] :
+        can(regex("^arn:aws:ssm:${route.target.region}:${route.account_id}:document/[A-Za-z0-9_.-]{3,128}$", document.arn)) &&
+        can(regex("^[1-9][0-9]*$", document.version)) && can(regex("^[0-9a-f]{64}$", document.sha256))
+      ]) &&
+      (route.worker_version == null ? !route.enabled : can(regex("^[1-9][0-9]{0,15}$", route.worker_version)))
+    ])
+    error_message = "An SSM qualification requires one dedicated account and instance, three exact document pins, and a reviewed numeric Worker version before activation."
+  }
+}
