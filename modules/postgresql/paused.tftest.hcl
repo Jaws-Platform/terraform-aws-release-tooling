@@ -284,6 +284,37 @@ run "publishers_opt_in_to_scoped_public_admission" {
   }
 }
 
+run "reject_mixed_admission_for_a_shared_publisher_role" {
+  command = plan
+
+  variables {
+    projects = {
+      orchard = {
+        operators = {
+          AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-reader", roles = ["reader"] }
+        }
+        publishers = {
+          release = {
+            role_id           = "AROAABCDEFGHIJKLMN56"
+            role_arn          = "arn:aws:iam::111111111111:role/orchard-publisher"
+            source_repository = "111111111111.dkr.ecr.us-east-1.amazonaws.com/orchard"
+            policy_revision   = "review-1"
+            public_admission  = true
+          }
+          internal = {
+            role_id           = "AROAABCDEFGHIJKLMN56"
+            role_arn          = "arn:aws:iam::111111111111:role/orchard-publisher"
+            source_repository = "111111111111.dkr.ecr.us-east-1.amazonaws.com/orchard-internal"
+            policy_revision   = "review-1"
+          }
+        }
+      }
+    }
+  }
+
+  expect_failures = [aws_api_gateway_rest_api_policy.public[0]]
+}
+
 run "ssm_worker_staged_at_zero" {
   command = plan
   variables {
