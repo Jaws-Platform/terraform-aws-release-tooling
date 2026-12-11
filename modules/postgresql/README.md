@@ -14,7 +14,7 @@ The ECS desired count defaults to zero. Project Worker concurrency is zero and t
 
 ## Hosted CI release submission
 
-Set `public_admission = true` on the exact entry in `projects[project].publishers[deployment]` to accept release requests from hosted CI. Leave it unset for a private-only publisher. Once enabled, `public_beacon_api` supplies the execution ARN and stage to the CI publisher module. When enrolling from scratch, create the role against the private endpoint first, bind its immutable role ID here, then update the role and CI binding to the public endpoint.
+Set `public_admission = true` on the exact entry in `projects[project].publishers[deployment]` to accept release requests from hosted CI. Leave it unset for a private-only publisher. Deployments that share an IAM role must agree on this setting because the public route authenticates the role at the project boundary. Once enabled, `public_beacon_api` supplies the execution ARN and stage to the CI publisher module. When enrolling from scratch, create the role against the private endpoint first, bind its immutable role ID here, then update the role and CI binding to the public endpoint.
 
 The regional API exposes only `POST /v1/projects/{project}/operations` for each opted-in project. API Gateway requires AWS IAM authentication and allows only the enrolled public publisher roles for that project. The existing Lambda proxy verifies the gateway and forwards the verified IAM principal over mutual TLS. Beacon checks the original project, role ID, deployment, repository and policy revision and returns the durable operation ID. The task and Worker routes remain private. The public entry point adds no always-on compute.
 

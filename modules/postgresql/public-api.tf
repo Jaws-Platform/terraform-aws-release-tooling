@@ -29,6 +29,20 @@ resource "aws_api_gateway_rest_api_policy" "public" {
       Condition = { ArnNotEquals = { "aws:PrincipalArn" = principals } } },
     ]])
   })
+
+  lifecycle {
+    precondition {
+      condition = alltrue(flatten([
+        for config in values(var.projects) : [
+          for entry in values(config.publishers) : alltrue([
+            for other in values(config.publishers) : entry.public_admission == other.public_admission
+            if entry.role_arn == other.role_arn || entry.role_id == other.role_id
+          ])
+        ]
+      ]))
+      error_message = "All deployments that share a publisher role must agree on public admission. Use a distinct role for private-only deployments."
+    }
+  }
 }
 
 resource "aws_api_gateway_resource" "public_v1" {
