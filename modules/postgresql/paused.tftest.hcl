@@ -221,3 +221,120 @@ run "scope_ci_publisher_to_project_admission" {
     error_message = "Publisher must be explicitly allowed on its exact POST and denied on every other API route."
   }
 }
+
+run "ssm_worker_staged_at_zero" {
+  command = plan
+  variables {
+    projects = {
+      orchard = {
+        operators = {
+          AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-operator", roles = ["reader"] }
+        }
+        publishers = {
+          release = {
+            role_id           = "AROAABCDEFGHIJKLMN87"
+            role_arn          = "arn:aws:iam::111111111111:role/publisher"
+            source_repository = "111111111111.dkr.ecr.us-east-1.amazonaws.com/weather"
+            policy_revision   = "enrollment-3"
+          }
+        }
+      }
+    }
+    ssm_qualifications = {
+      orchard = {
+        deployment = "release"
+        account_id = "111111111111"
+        target = {
+          region          = "us-east-1"
+          instance_id     = "i-1234567890abcdef0"
+          deployment_role = "arn:aws:iam::111111111111:role/fixture-deploy"
+          observe_document = {
+            arn    = "arn:aws:ssm:us-east-1:111111111111:document/FixtureObserve", version = "2",
+            sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+          apply_document = {
+            arn    = "arn:aws:ssm:us-east-1:111111111111:document/FixtureApply", version = "3",
+            sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        }
+        smoke_document = {
+          arn    = "arn:aws:ssm:us-east-1:111111111111:document/FixtureSmoke", version = "4",
+          sha256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    }
+  }
+  assert {
+    condition = (
+      aws_lambda_function.worker["orchard"].publish &&
+      aws_lambda_function.worker["orchard"].timeout == 120 &&
+      aws_lambda_function.worker["orchard"].reserved_concurrent_executions == 0 &&
+      aws_lambda_function.worker["orchard"].environment[0].variables.JAWS_WORKER_MODE == "private-api-ssm" &&
+      length(local.ssm_active) == 0 &&
+      !strcontains(aws_iam_role_policy.worker["orchard"].policy, "sts:AssumeRole") &&
+      !strcontains(aws_ecs_task_definition.beacon.container_definitions, "BEACON_SSM_ROUTES")
+    )
+    error_message = "Staging must publish the scoped Worker with neither concurrency nor provider authority."
+  }
+}
+
+run "ssm_activate_only_the_reviewed_route" {
+  command = plan
+  variables {
+    projects = {
+      orchard = {
+        operators = {
+          AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-operator", roles = ["reader"] }
+        }
+        publishers = {
+          release = {
+            role_id           = "AROAABCDEFGHIJKLMN87"
+            role_arn          = "arn:aws:iam::111111111111:role/publisher"
+            source_repository = "111111111111.dkr.ecr.us-east-1.amazonaws.com/weather"
+            policy_revision   = "enrollment-3"
+          }
+        }
+      }
+    }
+    ssm_qualifications = {
+      orchard = {
+        deployment     = "release"
+        account_id     = "111111111111"
+        enabled        = true
+        worker_version = "7"
+        target = {
+          region          = "us-east-1"
+          instance_id     = "i-1234567890abcdef0"
+          deployment_role = "arn:aws:iam::111111111111:role/fixture-deploy"
+          observe_document = {
+            arn    = "arn:aws:ssm:us-east-1:111111111111:document/FixtureObserve", version = "2",
+            sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+          apply_document = {
+            arn    = "arn:aws:ssm:us-east-1:111111111111:document/FixtureApply", version = "3",
+            sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        }
+        smoke_document = {
+          arn    = "arn:aws:ssm:us-east-1:111111111111:document/FixtureSmoke", version = "4",
+          sha256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    }
+  }
+  assert {
+    condition = (
+      aws_lambda_function.worker["orchard"].reserved_concurrent_executions == 1 &&
+      endswith(local.ssm_active["orchard"].worker_arn, ":7") &&
+      local.ssm_active["orchard"].binding_digest == format("sha256:%s", sha256(local.ssm_worker_bindings["orchard"])) &&
+      length(local.wake_versions) == 1 &&
+      length(local.ssm_worker_routes["orchard"]) == 2 &&
+      alltrue([for action in ["claim", "report"] :
+        endswith(local.ssm_worker_routes["orchard"][index(["claim", "report"], action)], format("/orchard/operations/*/%s", action))
+      ]) &&
+      strcontains(aws_iam_role_policy.worker["orchard"].policy, "arn:aws:iam::111111111111:role/fixture-deploy") &&
+      strcontains(aws_ecs_task_definition.beacon.container_definitions, "BEACON_SSM_ROUTES")
+    )
+    error_message = "Only the numbered Worker, exact provider role and project claim and report endpoints may be enabled."
+  }
+}
