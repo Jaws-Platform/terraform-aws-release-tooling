@@ -84,7 +84,7 @@ run "private_paused_defaults" {
     condition = (
       aws_ecs_service.beacon.desired_count == 0 && aws_ecs_service.beacon.deployment_maximum_percent == 100 &&
       aws_lambda_function.worker["orchard"].reserved_concurrent_executions == 0 &&
-      length(aws_lambda_permission.gateway_canary) == 0 &&
+      length(aws_api_gateway_resource.private_canary_action) == 0 &&
       !aws_ecs_service.beacon.network_configuration[0].assign_public_ip
     )
     error_message = "The default must start no ECS task and allow zero Worker concurrency."
@@ -93,10 +93,39 @@ run "private_paused_defaults" {
     condition = (
       toset(one(aws_api_gateway_rest_api.beacon.endpoint_configuration).types) == toset(["PRIVATE"]) &&
       length(aws_api_gateway_rest_api.public) == 0 && output.public_beacon_api == null &&
-      alltrue([for route in aws_api_gateway_method.iam : route.authorization == "AWS_IAM"]) &&
+      alltrue([for route in aws_api_gateway_method.private : route.authorization == "AWS_IAM"]) &&
       one(one(aws_ecs_task_definition.beacon.volume).s3files_volume_configuration).access_point_arn == var.storage.access_point_arn
     )
     error_message = "The API must be private and require IAM, and the task must use the bound retained access point."
+  }
+  assert {
+    condition = toset([for rule in aws_lambda_permission.private : rule.source_arn]) == toset([
+      "arn:aws:execute-api:us-east-1:000000000000:fixture/control/GET/v1/projects/*/operations",
+      "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/*/operations",
+      "arn:aws:execute-api:us-east-1:000000000000:fixture/control/GET/v1/projects/*/operations/*",
+      "arn:aws:execute-api:us-east-1:000000000000:fixture/control/GET/v1/projects/*/operations/*/events",
+      "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/*/operations/*/approval",
+      "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/*/operations/*/cancel",
+      "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/*/operations/*/claim",
+      "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/*/operations/*/report",
+    ])
+    error_message = "The private proxy must allow matched route ARNs for the supported routes."
+  }
+  assert {
+    condition = (
+      aws_api_gateway_resource.private_project.path_part == "{project}" &&
+      aws_api_gateway_resource.private_operation.path_part == "{operation}" &&
+      alltrue([
+        for action in ["claim", "report"] :
+        aws_api_gateway_resource.private_operation_action[action].path_part == action &&
+        aws_api_gateway_method.private[action].http_method == "POST" &&
+        aws_api_gateway_integration.private[action].type == "AWS_PROXY" &&
+        aws_api_gateway_integration.private[action].uri == aws_lambda_function.proxy.invoke_arn &&
+        keys(aws_api_gateway_method.private[action].request_parameters) ==
+        tolist(["method.request.path.operation", "method.request.path.project"])
+      ])
+    )
+    error_message = "Worker claim and report must be explicit, IAM-authenticated routes with two single-segment path parameters."
   }
 }
 
@@ -131,7 +160,11 @@ run "stage_canary_at_zero_concurrency" {
     condition = (
       aws_lambda_function.worker["orchard"].reserved_concurrent_executions == 0 &&
       aws_lambda_function.worker["orchard"].publish &&
-      one(aws_lambda_permission.gateway_canary).source_arn == "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/*" &&
+      alltrue([
+        for action in ["wake", "claim", "report"] :
+        aws_lambda_permission.private["canary-${action}"].source_arn ==
+        "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/*/operations/*/canary/${action}"
+      ]) &&
       contains([for entry in jsondecode(aws_iam_role_policy.storage.policy).Statement : entry.Action == "lambda:InvokeFunction" ?
       try(entry.Effect == "Deny" && entry.Resource == "*", false) : false], true)
     )
@@ -172,7 +205,11 @@ run "arm_only_the_pinned_canary" {
     condition = (
       aws_lambda_function.worker["orchard"].reserved_concurrent_executions == 1 &&
       one(aws_lambda_function.worker["orchard"].environment).variables["BEACON_DISPATCH_ENABLED"] == "false" &&
-      one(aws_lambda_permission.gateway_canary).source_arn == "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/*" &&
+      alltrue([
+        for action in ["wake", "claim", "report"] :
+        aws_lambda_permission.private["canary-${action}"].source_arn ==
+        "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/*/operations/*/canary/${action}"
+      ]) &&
       contains([for entry in jsondecode(aws_iam_role_policy.storage.policy).Statement : entry.Action == "lambda:InvokeFunction" ?
       try(entry.Effect == "Allow" && endswith(entry.Resource, ":7"), false) : false], true)
     )

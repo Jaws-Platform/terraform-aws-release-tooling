@@ -12,6 +12,12 @@ The ECS desired count defaults to zero. Project Worker concurrency is zero and t
 - Set the database URL secret to the `beacon_runtime` role on `127.0.0.1`. Supply a server PEM with the private Cloud Map hostname, the proxy client CA and exact leaf SHA-256 fingerprint. Store `server_ca` and `client_pem` in the proxy Secrets Manager JSON. Only the proxy role reads its client private key. The task receives its own server key and database login.
 - Map operator IAM roles by both ARN and the unique `RoleId`. Each registered principal needs only its intended API scope. Deny client principals direct Lambda invocation of the proxy and access to its role, configuration, certificate and secrets. Check existing identity policies and permission boundaries. An IAM principal that can invoke the proxy directly can submit a fabricated gateway event, so no arrival from a client role is allowed. The module denies direct proxy invocation to the Worker and task roles.
 
+## Private API route upgrades
+
+The private REST API declares the supported operation methods explicitly. Project and operation IDs are individual path parameters. The proxy Lambda invocation policy is scoped to this REST API, stage, HTTP method and operation route. The VPC endpoint, REST API policy and Beacon project grants still authorize the signed caller.
+
+When upgrading an installed API, review the method and integration changes, a new deployment for the existing stage, and the replacement invocation permissions. Verify signed reads and the enrolled Worker's claim and report paths. Keep the prior module revision and invocation policy available for recovery.
+
 ## Hosted CI release submission
 
 Set `public_admission = true` on the exact entry in `projects[project].publishers[deployment]` to accept release requests from hosted CI. Leave it unset for a private-only publisher. Deployments that share an IAM role must agree on this setting because the public route authenticates the role at the project boundary. Once enabled, `public_beacon_api` supplies the execution ARN and stage to the CI publisher module. When enrolling from scratch, create the role against the private endpoint first, bind its immutable role ID here, then update the role and CI binding to the public endpoint.
