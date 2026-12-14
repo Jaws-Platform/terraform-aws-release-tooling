@@ -331,10 +331,10 @@ run "owners_decide_and_ci_reads_over_the_public_api" {
   # Who may call each route, read back from the policy: the Allow and the Deny must name the same roles.
   assert {
     condition = {
-      for route in distinct([for entry in jsondecode(aws_api_gateway_rest_api_policy.public[0].policy).Statement : entry.Resource]) :
+      for route in distinct(flatten([for entry in jsondecode(aws_api_gateway_rest_api_policy.public[0].policy).Statement : entry.Resource])) :
       trimprefix(route, "arn:aws:execute-api:us-east-1:000000000000:publicfixture/control/") => jsonencode([
         for entry in jsondecode(aws_api_gateway_rest_api_policy.public[0].policy).Statement :
-        [entry.Effect, sort([for role in try(entry.Principal.AWS, entry.Condition.ArnNotEquals["aws:PrincipalArn"]) : split("/", role)[1]])] if entry.Resource == route
+        [entry.Effect, sort([for role in try(entry.Principal.AWS, entry.Condition.ArnNotEquals["aws:PrincipalArn"]) : split("/", role)[1]])] if contains(flatten([entry.Resource]), route)
       ])
       } == {
       for route, roles in {
@@ -347,6 +347,10 @@ run "owners_decide_and_ci_reads_over_the_public_api" {
       } : route => jsonencode([["Allow", roles], ["Deny", roles]])
     }
     error_message = "Each public route names its callers and denies everyone else."
+  }
+  assert {
+    condition     = length(jsondecode(aws_api_gateway_rest_api_policy.public[0].policy).Statement) == 8
+    error_message = "Routes with the same callers share their statements, because a policy has room for 8,192 characters."
   }
   assert {
     condition = (
@@ -383,6 +387,56 @@ run "an_owner_without_public_ci" {
     condition     = length(aws_api_gateway_method.public_submit) == 0 && length(aws_api_gateway_method.public_release) == 4 && output.public_beacon_api != null
     error_message = "The owner can decide over the public API although CI submits privately."
   }
+}
+
+run "refuse_a_public_operator_who_could_do_nothing" {
+  command = plan
+  variables {
+    projects = {
+      orchard = {
+        operators = { AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-owner", roles = ["submitter"], public = true } }
+        publishers = {
+          for deployment, repository in { release = "orchard", nightly = "orchard-nightly" } : deployment => {
+            role_id                               = "AROAABCDEFGHIJKLMN56"
+            role_arn                              = "arn:aws:iam::222222222222:role/orchard-private"
+            source_repository                     = "222222222222.dkr.ecr.us-east-1.amazonaws.com/${repository}"
+            policy_revision                       = "review-1"
+          }
+        }
+      }
+    }
+  }
+  expect_failures = [aws_api_gateway_rest_api_policy.public[0]]
+}
+
+run "refuse_a_release_in_the_canary_project" {
+  command = plan
+  variables {
+    projects = {
+      orchard = {
+        operators = {
+          AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-owner", roles = ["reader"] }
+          AROAABCDEFGHIJKLMN13 = { arn = "arn:aws:iam::000000000000:role/fixture-canary-op", roles = ["canary_operator"] }
+        }
+        publishers = {
+          for deployment, repository in { release = "orchard", nightly = "orchard-nightly" } : deployment => {
+            role_id                               = "AROAABCDEFGHIJKLMN56"
+            role_arn                              = "arn:aws:iam::222222222222:role/orchard-private"
+            source_repository                     = "222222222222.dkr.ecr.us-east-1.amazonaws.com/${repository}"
+            policy_revision                       = "review-1"
+          }
+        }
+      }
+    }
+    canary = {
+      project           = "orchard", run_id = "one-wake", request_id = "one-operation",
+      function_arn      = "arn:aws:lambda:us-east-1:000000000000:function:fixture-target", alias = "qualify",
+      provider_role_arn = "arn:aws:iam::000000000000:role/fixture-provider",
+      issuer_key_arn    = "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000001",
+      issuer_public_key = "AQAB", marker_bucket = "fixture-canary-markers",
+    }
+  }
+  expect_failures = [aws_api_gateway_rest_api_policy.private]
 }
 
 run "refuse_a_public_owner_without_a_release" {

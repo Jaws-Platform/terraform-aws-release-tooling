@@ -102,6 +102,11 @@ resource "aws_iam_role_policy" "storage" {
 }
 
 resource "aws_ecs_task_definition" "beacon" {
+  # A changed enrollment publishes another Worker version. If that is not the one
+  # named in releases.worker_versions, the Worker's postcondition fails while
+  # applying, and Beacon must not get the new enrollment beside the old version.
+  depends_on = [aws_lambda_function.release_worker]
+
   family                   = var.installation
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"

@@ -11,12 +11,12 @@
             }
           ]
         },
-        "enrollment_digest": "sha256:cf8ddeaa8c9c5cd04bfeea5b7a49de268d39c08c2a2eb81b9c1169f57517433d",
+        "enrollment_digest": "sha256:59cbe2f679a3a313fbddec17e8ef43a3551178ca66a10051098ee3c61ee5bfe9",
         "deploy_seconds": {
           "dev": 600
         }
       },
-      "worker_enrollment": "{\"schema\":\"jaws.enrollment/1\",\"project\":\"orchard\",\"deployment\":\"nightly\",\"region\":\"us-east-1\",\"stages\":[{\"name\":\"dev\",\"account\":\"222222222222\",\"role\":\"role/orchard-release\",\"instance\":\"i-22222222222222223\",\"repository\":\"222222222222.dkr.ecr.us-east-1.amazonaws.com/orchard-nightly\",\"observe\":{\"name\":\"orchard-observe\",\"version\":\"3\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"apply\":{\"name\":\"orchard-apply\",\"version\":\"3\",\"sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"check\":{\"name\":\"orchard-check\",\"version\":\"2\",\"sha256\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}]}"
+      "worker_enrollment": "{\"schema\":\"jaws.enrollment/1\",\"project\":\"orchard\",\"deployment\":\"nightly\",\"region\":\"us-east-1\",\"stages\":[{\"name\":\"dev\",\"account\":\"222222222222\",\"role\":\"role/orchard-nightly\",\"instance\":\"i-22222222222222223\",\"repository\":\"222222222222.dkr.ecr.us-east-1.amazonaws.com/orchard-nightly\",\"observe\":{\"name\":\"orchard-observe\",\"version\":\"3\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"apply\":{\"name\":\"orchard-apply\",\"version\":\"3\",\"sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"check\":{\"name\":\"orchard-check\",\"version\":\"2\",\"sha256\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}]}"
     },
     "release": {
       "beacon": {

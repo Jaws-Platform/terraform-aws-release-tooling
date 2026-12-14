@@ -37,6 +37,17 @@ locals {
       arn = "${aws_api_gateway_rest_api.public[0].execution_arn}/${local.stage}/${route.method}/v1/projects/${route.project}/operations/*${route.path}"
     }) if length(route.principals) > 0
   }
+  # A policy has room for 8,192 characters, so the routes of a project that have
+  # the same callers share their statements.
+  public_callers = {
+    for route in concat(
+      [for project, principals in local.public_publisher_principals : { project = project, arn = local.public_publisher_routes[project], principals = principals }],
+      [for route in values(local.public_releases) : { project = route.project, arn = route.arn, principals = route.principals }],
+    ) : "${route.project} ${jsonencode(route.principals)}" => merge(route, { key = "${route.project} ${jsonencode(route.principals)}" })...
+  }
+  public_resources = {
+    for key, callers in local.public_callers : key => jsondecode(length(callers) == 1 ? jsonencode(callers[0].arn) : jsonencode(callers[*].arn))
+  }
   public_release_projects = toset([for route in values(local.public_release_routes) : route.project if length(route.principals) > 0])
   public_projects         = setunion(keys(local.public_publisher_principals), keys(local.public_operators))
   public_enabled          = length(local.public_projects) > 0
@@ -54,13 +65,10 @@ resource "aws_api_gateway_rest_api_policy" "public" {
   rest_api_id = aws_api_gateway_rest_api.public[0].id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = flatten([for route in concat(
-      [for project, principals in local.public_publisher_principals : { arn = local.public_publisher_routes[project], principals = principals }],
-      [for route in values(local.public_releases) : { arn = route.arn, principals = route.principals }],
-      ) : [
-      { Effect = "Allow", Principal = { AWS = route.principals }, Action = "execute-api:Invoke", Resource = route.arn },
-      { Effect = "Deny", Principal = "*", Action = "execute-api:Invoke", Resource = route.arn,
-      Condition = { ArnNotEquals = { "aws:PrincipalArn" = route.principals } } },
+    Statement = flatten([for callers in values(local.public_callers) : [
+      { Effect = "Allow", Principal = { AWS = callers[0].principals }, Action = "execute-api:Invoke", Resource = local.public_resources[callers[0].key] },
+      { Effect = "Deny", Principal = "*", Action = "execute-api:Invoke", Resource = local.public_resources[callers[0].key],
+      Condition = { ArnNotEquals = { "aws:PrincipalArn" = callers[0].principals } } },
     ]])
   })
 
@@ -79,6 +87,12 @@ resource "aws_api_gateway_rest_api_policy" "public" {
     precondition {
       condition     = length(setsubtract(keys(local.public_operators), local.release_projects)) == 0
       error_message = "An operator can use the public API only for a project with an enrolled release."
+    }
+    precondition {
+      condition = alltrue(flatten([for operators in values(local.public_operators) : [
+        for operator in operators : length(setintersection(operator.roles, ["reader", "issuer", "canceller"])) > 0
+      ]]))
+      error_message = "An operator on the public API needs the role reader, issuer or canceller."
     }
   }
 }

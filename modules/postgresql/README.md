@@ -22,7 +22,7 @@ When upgrading an installed API, review the method and integration changes, a ne
 
 Set `public_admission = true` on the exact entry in `projects[project].publishers[deployment]` to accept release requests from hosted CI. Leave it unset for a private-only publisher. Deployments that share an IAM role must agree on this setting because the public route authenticates the role at the project boundary. Once enabled, `public_beacon_api` supplies the execution ARN and stage to the CI publisher module. When enrolling from scratch, create the role against the private endpoint first, bind its immutable role ID here, then update the role and CI binding to the public endpoint.
 
-The regional API exposes `POST /v1/projects/{project}/operations` for each opted-in project, and for a project with a [release](#releases-through-a-pipeline) the routes to read and decide. API Gateway requires AWS IAM authentication and allows only the enrolled public publisher roles for that project. The existing Lambda proxy verifies the gateway and forwards the verified IAM principal over mutual TLS. Beacon checks the original project, role ID, deployment, repository and policy revision and returns the durable operation ID. The task and Worker routes remain private. The public entry point adds no always-on compute.
+The regional API exposes `POST /v1/projects/{project}/operations` for each opted-in project, and for a project with a [release](#releases-through-a-pipeline) the routes to read and decide. API Gateway requires AWS IAM authentication and allows only the enrolled public publisher roles for that project, and for a release its public operators. The existing Lambda proxy verifies the gateway and forwards the verified IAM principal over mutual TLS. Beacon checks the original project, role ID, deployment, repository and policy revision and returns the durable operation ID. The task and Worker routes remain private. The public entry point adds no always-on compute.
 
 ## Owner bootstrap and recovery
 
@@ -78,7 +78,7 @@ separately before applying runtime task changes.
 
 ## Releases through a pipeline
 
-`releases` installs the deployments whose releases Beacon takes through the stages of their pipeline. It needs a Beacon newer than v0.13.0 and a Worker newer than v0.11.0. The owner's guide in JAWS Core, `docs/releases.md`, explains how to write the targets and make an approver's key.
+`releases` installs the deployments whose releases Beacon takes through the stages of their pipeline. The owner's guide in JAWS Core, `docs/releases.md`, explains how to write the targets and make an approver's key.
 
 ```hcl
 releases = {
@@ -91,11 +91,21 @@ releases = {
 
 Each deployment gets a Worker function of its own. All of a project's functions share the project's one Worker role.
 
+Before you begin:
+
+- **Images.** Use a Beacon newer than v0.13.0, the PostgreSQL image of the same Beacon release, and a Worker newer than v0.11.0. The PostgreSQL image adds the tables for releases, and Beacon refuses to start with `releases` without them.
+- **Proxy.** Package and pin `proxy.py` of this module version in `proxy_package`. An earlier proxy answers 404 to `retry` and to the public routes below.
+- **VPC endpoint policy.** If its owner limits it, add the project's Worker role with `GET /operations/*` and `POST /operations/*/claim` and `/report`.
+
 1. **Stage.** Apply with the enrollment alone. This publishes each Worker version at zero concurrency and without authority, and Beacon does not know the deployment yet.
 2. **Review.** Read `release_worker_versions`, and compare the enrollment with your files.
 3. **Activate.** Name the version in `worker_versions` and apply again. Beacon gets the deployment's entry and may wake that version alone. The Worker may claim and report for its project, and may assume the role of each stage in its enrollment. This changes Beacon's task, so follow the writer handoff under [Owner bootstrap and recovery](#owner-bootstrap-and-recovery).
 
-A new Worker image or a changed enrollment publishes a new version, and the plan then fails for a version that is no longer the latest. Stage and activate again. A changed enrollment also holds an open release, so finish or cancel it first. To stop a Worker at once, set its reserved concurrency to zero: nothing new begins, and a host finishes what it has already begun.
+**To change an enrollment or the Worker image,** finish or cancel open releases, remove the deployment from `worker_versions` and apply. Then stage, review and activate again. `images.worker` is shared, so a new image needs this for every active deployment. If you leave the old version named, the plan looks right and the apply fails once the new version is published: Beacon then keeps its earlier configuration, but the Worker's role already reaches only the stages of the new enrollment. Name the new version, or go back to the earlier enrollment.
+
+**To turn a deployment off,** finish or cancel its releases, remove it from `worker_versions` and apply.
+
+**To stop a Worker at once,** set its reserved concurrency to zero by hand: nothing new begins, and a host finishes what it has already begun. The next apply sets it back, so also remove the version.
 
 Each stage's role lives in its workload account. It must trust the project's Worker role, and allow `ssm:SendCommand` on the stage's documents and instance, `ssm:GetCommandInvocation`, and `ecr:DescribeImages` on its repository. The publisher of a deployment must push to the first stage's repository. A project with a release cannot also have an SSM qualification or the canary.
 
