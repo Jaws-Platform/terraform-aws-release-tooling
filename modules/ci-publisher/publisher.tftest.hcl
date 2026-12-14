@@ -38,9 +38,12 @@ run "bind_existing_immutable_repository" {
       for permission in jsondecode(aws_iam_role_policy.publisher.policy).Statement :
       permission.Resource == "arn:aws:ecr:us-east-1:111111111111:repository/weather/api" ||
       permission.Action == "ecr:GetAuthorizationToken" && permission.Resource == "*" ||
-      permission.Action == "execute-api:Invoke" && permission.Resource == "arn:aws:execute-api:us-east-1:222222222222:stageapi/control/POST/v1/projects/weather/operations"
+      permission.Action == "execute-api:Invoke" && try(toset(permission.Resource) == toset([
+        "arn:aws:execute-api:us-east-1:222222222222:stageapi/control/POST/v1/projects/weather/operations",
+        "arn:aws:execute-api:us-east-1:222222222222:stageapi/control/GET/v1/projects/weather/operations/*",
+      ]), false)
     ])
-    error_message = "Publisher policy must only allow first-stage ECR and the exact Beacon POST."
+    error_message = "Publisher policy must only allow first-stage ECR, submitting a release and reading its project's releases."
   }
   assert {
     condition     = one(jsondecode(aws_iam_role.publisher.assume_role_policy).Statement).Condition.StringEquals["token.actions.githubusercontent.com:sub"] == var.oidc_subject

@@ -284,7 +284,7 @@ resource "aws_lambda_function" "proxy" {
       API_ENDPOINT     = var.network.api_endpoint
       BEACON_HOST      = "${aws_service_discovery_service.beacon.name}.${var.network.discovery_domain}"
       PROXY_TLS_SECRET = var.secrets.proxy_secret_arn
-    }, local.public_admission_enabled ? { PUBLIC_API_ID = aws_api_gateway_rest_api.public[0].id } : {})
+    }, local.public_enabled ? { PUBLIC_API_ID = aws_api_gateway_rest_api.public[0].id } : {})
   }
   depends_on = [aws_iam_role_policy.proxy]
 }

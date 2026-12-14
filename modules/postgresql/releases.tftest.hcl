@@ -280,3 +280,120 @@ run "refuse_a_project_with_another_route" {
   }
   expect_failures = [aws_api_gateway_rest_api_policy.private]
 }
+
+run "owners_decide_and_ci_reads_over_the_public_api" {
+  command = plan
+
+  override_resource {
+    target = aws_api_gateway_rest_api.public[0]
+    values = { execution_arn = "arn:aws:execute-api:us-east-1:000000000000:publicfixture" }
+  }
+
+  variables {
+    projects = {
+      orchard = {
+        operators = {
+          AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-owner", roles = ["reader", "issuer", "canceller"], public = true }
+          AROAABCDEFGHIJKLMN13 = { arn = "arn:aws:iam::000000000000:role/fixture-watcher", roles = ["reader"], public = true }
+          AROAABCDEFGHIJKLMN14 = { arn = "arn:aws:iam::000000000000:role/fixture-inside", roles = ["reader", "issuer", "canceller"] }
+        }
+        publishers = {
+          release = {
+            role_id           = "AROAABCDEFGHIJKLMN56"
+            role_arn          = "arn:aws:iam::222222222222:role/orchard-hosted"
+            source_repository = "222222222222.dkr.ecr.us-east-1.amazonaws.com/orchard"
+            policy_revision   = "review-1"
+            public_admission  = true
+          }
+          nightly = {
+            role_id           = "AROAABCDEFGHIJKLMN57"
+            role_arn          = "arn:aws:iam::222222222222:role/orchard-private"
+            source_repository = "222222222222.dkr.ecr.us-east-1.amazonaws.com/orchard-nightly"
+            policy_revision   = "review-1"
+          }
+        }
+      }
+      weather = {
+        operators = { AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-owner", roles = ["reader"] } }
+        publishers = {
+          release = {
+            role_id           = "AROAABCDEFGHIJKLMN58"
+            role_arn          = "arn:aws:iam::222222222222:role/weather-hosted"
+            source_repository = "222222222222.dkr.ecr.us-east-1.amazonaws.com/weather"
+            policy_revision   = "review-1"
+            public_admission  = true
+          }
+        }
+      }
+    }
+  }
+
+  # Who may call each route, read back from the policy: the Allow and the Deny must name the same roles.
+  assert {
+    condition = {
+      for route in distinct([for entry in jsondecode(aws_api_gateway_rest_api_policy.public[0].policy).Statement : entry.Resource]) :
+      trimprefix(route, "arn:aws:execute-api:us-east-1:000000000000:publicfixture/control/") => jsonencode([
+        for entry in jsondecode(aws_api_gateway_rest_api_policy.public[0].policy).Statement :
+        [entry.Effect, sort([for role in try(entry.Principal.AWS, entry.Condition.ArnNotEquals["aws:PrincipalArn"]) : split("/", role)[1]])] if entry.Resource == route
+      ])
+      } == {
+      for route, roles in {
+        "POST/v1/projects/orchard/operations"            = ["orchard-hosted"]
+        "GET/v1/projects/orchard/operations/*"           = ["fixture-owner", "fixture-watcher", "orchard-hosted"]
+        "POST/v1/projects/orchard/operations/*/approval" = ["fixture-owner"]
+        "POST/v1/projects/orchard/operations/*/cancel"   = ["fixture-owner"]
+        "POST/v1/projects/orchard/operations/*/retry"    = ["fixture-owner"]
+        "POST/v1/projects/weather/operations"            = ["weather-hosted"]
+      } : route => jsonencode([["Allow", roles], ["Deny", roles]])
+    }
+    error_message = "Each public route names its callers and denies everyone else."
+  }
+  assert {
+    condition = (
+      toset(keys(aws_api_gateway_method.public_submit)) == toset(["orchard", "weather"]) &&
+      toset(keys(aws_api_gateway_method.public_release)) == toset(["orchard/approval", "orchard/cancel", "orchard/read", "orchard/retry"]) &&
+      alltrue([for key, method in aws_api_gateway_method.public_release : method.authorization == "AWS_IAM" && method.http_method == (endswith(key, "/read") ? "GET" : "POST")]) &&
+      toset([for permission in aws_lambda_permission.public_release : permission.source_arn]) == toset([
+        for route in ["GET/v1/projects/orchard/operations/*", "POST/v1/projects/orchard/operations/*/approval", "POST/v1/projects/orchard/operations/*/cancel", "POST/v1/projects/orchard/operations/*/retry"] :
+        "arn:aws:execute-api:us-east-1:000000000000:publicfixture/control/${route}"
+      ])
+    )
+    error_message = "Only a project with a release gets the routes that read and decide, each with IAM authorization."
+  }
+}
+
+run "an_owner_without_public_ci" {
+  command = plan
+  variables {
+    projects = {
+      orchard = {
+        operators = { AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-owner", roles = ["reader", "issuer", "canceller"], public = true } }
+        publishers = {
+          for deployment, repository in { release = "orchard", nightly = "orchard-nightly" } : deployment => {
+            role_id                               = "AROAABCDEFGHIJKLMN56"
+            role_arn                              = "arn:aws:iam::222222222222:role/orchard-private"
+            source_repository                     = "222222222222.dkr.ecr.us-east-1.amazonaws.com/${repository}"
+            policy_revision                       = "review-1"
+          }
+        }
+      }
+    }
+  }
+  assert {
+    condition     = length(aws_api_gateway_method.public_submit) == 0 && length(aws_api_gateway_method.public_release) == 4 && output.public_beacon_api != null
+    error_message = "The owner can decide over the public API although CI submits privately."
+  }
+}
+
+run "refuse_a_public_owner_without_a_release" {
+  command = plan
+  variables {
+    projects = {
+      orchard = {
+        operators = { AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-owner", roles = ["reader"], public = true } }
+      }
+    }
+    releases = null
+  }
+  expect_failures = [aws_api_gateway_rest_api_policy.public[0]]
+}

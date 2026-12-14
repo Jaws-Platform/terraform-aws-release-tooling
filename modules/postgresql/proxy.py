@@ -13,7 +13,9 @@ import boto3
 
 
 PROJECT_OPERATIONS = r"/v1/projects/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/operations"
-ADMISSION = re.compile(PROJECT_OPERATIONS)
+OPERATION = PROJECT_OPERATIONS + r"/[a-f0-9-]{36}"
+# What CI and an owner need from outside the Tooling network. The Worker's routes are never public.
+PUBLIC = {"GET": re.compile(OPERATION), "POST": re.compile(f"{PROJECT_OPERATIONS}|{OPERATION}/(?:approval|cancel|retry)")}
 PATH = re.compile(PROJECT_OPERATIONS + r"(?:/[a-f0-9-]{36}(?:/(?:events|cancel|approval|retry|claim|report))?)?")
 CANARY = re.compile(r"/v1/projects/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/operations/"
                     r"[a-f0-9-]{36}/canary/(?P<action>wake|claim|report)")
@@ -51,7 +53,7 @@ def handler(event, _context):
         return response(403, "forbidden")
 
     method, path = event.get("httpMethod"), event.get("path", "")
-    if is_public and (method != "POST" or not ADMISSION.fullmatch(path)):
+    if is_public and not (method in PUBLIC and PUBLIC[method].fullmatch(path)):
         return response(404, "route_not_found")
     canary = CANARY.fullmatch(path) if method == "POST" else None
     if method not in {"GET", "POST"} or not (PATH.fullmatch(path) or canary) or event.get("queryStringParameters"):

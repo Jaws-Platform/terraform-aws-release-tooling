@@ -68,7 +68,7 @@ variable "proxy_package" {
 
 variable "projects" {
   type = map(object({
-    operators = map(object({ arn = string, roles = set(string) }))
+    operators = map(object({ arn = string, roles = set(string), public = optional(bool, false) }))
     publishers = optional(map(object({
       role_id           = string
       role_arn          = string

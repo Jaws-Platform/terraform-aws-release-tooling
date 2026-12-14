@@ -14,7 +14,7 @@ with patch.dict(sys.modules, {"boto3": Mock()}):
 
 
 class CanaryProxyTest(unittest.TestCase):
-    def test_public_gateway_can_only_forward_release_submissions(self):
+    def test_public_gateway_forwards_only_what_ci_and_owners_need(self):
         env = {"API_ID": "private", "PUBLIC_API_ID": "public", "API_STAGE": "control",
                "API_ENDPOINT": "vpce-fixture", "BEACON_HOST": "fixture.local"}
         principal = "AROAABCDEFGHIJKLMN12:hosted-ci"
@@ -30,14 +30,20 @@ class CanaryProxyTest(unittest.TestCase):
             origin.request.assert_called_once_with("POST", path, b"{}", {
                 "Content-Type": "application/json", "X-JAWS-Principal": principal,
             })
-            for method, route in [("GET", path), ("POST", path + "/12345678-1234-1234-1234-123456789abc/claim")]:
-                self.assertEqual(proxy.handler(event | {"httpMethod": method, "path": route}, None)["statusCode"], 404)
+            one = path + "/12345678-1234-1234-1234-123456789abc"
+            for method, route in [("GET", path), ("POST", one), ("POST", one + "/claim"), ("POST", one + "/report"),
+                                  ("GET", one + "/events"), ("GET", one + "/approval"), ("POST", one + "/canary/wake"),
+                                  ("DELETE", one), ("GET", one + "/")]:
+                self.assertEqual(proxy.handler(event | {"httpMethod": method, "path": route, "body": ""}, None)["statusCode"], 404, route)
             for context in [request | {"identity": {}}, request | {"apiId": "private"},
                             request | {"apiId": "unknown"}, request | {"stage": "other"}]:
                 self.assertEqual(proxy.handler(event | {"requestContext": context}, None)["statusCode"], 403)
             with patch.dict(os.environ, {"PUBLIC_API_ID": ""}):
                 self.assertEqual(proxy.handler(event, None)["statusCode"], 403)
             self.assertEqual(origin.request.call_count, 1)
+            for method, route in [("GET", one), ("POST", one + "/approval"), ("POST", one + "/cancel"), ("POST", one + "/retry")]:
+                self.assertEqual(proxy.handler(event | {"httpMethod": method, "path": route, "body": ""}, None)["statusCode"], 202, route)
+                self.assertEqual(origin.request.call_args.args[:2], (method, route))
 
     def test_private_gateway_forwards_every_operation_route(self):
         env = {"API_ID": "private", "API_STAGE": "control", "API_ENDPOINT": "vpce-fixture", "BEACON_HOST": "fixture.local"}
