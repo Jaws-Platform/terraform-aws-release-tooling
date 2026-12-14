@@ -131,6 +131,20 @@ run "staged_releases_can_do_nothing" {
     condition     = aws_lambda_function.worker["orchard"].reserved_concurrent_executions == 0 && aws_lambda_function.worker["orchard"].environment[0].variables.JAWS_WORKER_MODE == "private-api-paused"
     error_message = "The project's earlier Worker stays paused."
   }
+  assert {
+    condition = alltrue([for project, functions in {
+      orchard = [for worker in concat([aws_lambda_function.worker["orchard"]], values(aws_lambda_function.release_worker)) : worker.function_name]
+      weather = [aws_lambda_function.worker["weather"].function_name]
+      } : jsonencode([
+        for entry in jsondecode(aws_iam_role_policy.worker[project].policy).Statement :
+        [toset(entry.Action), entry.Resource, toset(entry.Condition.ArnEquals["lambda:SourceFunctionArn"])] if entry.Effect == "Deny" && try(contains(entry.Action, "ec2:CreateNetworkInterface"), false)
+        ]) == jsonencode([[
+          toset(one([for entry in jsondecode(aws_iam_role_policy.worker[project].policy).Statement : entry.Action if entry.Effect == "Allow" && try(contains(entry.Action, "ec2:CreateNetworkInterface"), false)])),
+          "*", toset([for name in functions : "arn:aws:lambda:us-east-1:000000000000:function:${name}"])
+      ]])
+    ])
+    error_message = "Only the Lambda service may use a Worker's network permissions, and the code of none of its functions."
+  }
 }
 
 run "only_the_reviewed_version_is_active" {

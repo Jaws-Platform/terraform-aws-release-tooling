@@ -89,7 +89,7 @@ releases = {
 }
 ```
 
-Each deployment gets a Worker function of its own. All of a project's functions share the project's one Worker role.
+Each deployment gets a Worker function of its own. All of a project's functions share the project's one Worker role. That role holds the network permissions that Lambda needs to connect a function to the VPC, and denies them to the code of these functions.
 
 Before you begin:
 
