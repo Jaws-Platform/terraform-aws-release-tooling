@@ -101,6 +101,13 @@ locals {
     Version   = "2012-10-17"
     Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "lambda.amazonaws.com" } }]
   })
+  # Every function that runs with a project's Worker role.
+  worker_functions = {
+    for project in keys(var.projects) : project => [
+      for name in concat([aws_iam_role.worker[project].name], [for key, release in local.releases : local.release_names[key] if release.project == project]) :
+      "arn:aws:lambda:${local.region}:${local.account}:function:${name}"
+    ]
+  }
   vpc_permissions = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets",
   "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"]
 }
@@ -311,6 +318,9 @@ resource "aws_iam_role_policy" "worker" {
       { Effect = "Deny", Action = "execute-api:Invoke", NotResource = jsondecode(local.worker_route_documents[each.key]) },
       { Effect = "Deny", Action = "lambda:InvokeFunction", Resource = aws_lambda_function.proxy.arn },
       { Effect = "Allow", Action = local.vpc_permissions, Resource = "*" },
+      # Lambda needs these to connect the function. Its calls do not carry the
+      # function's ARN, and those of the function's code do. The ARN has no version.
+      { Effect = "Deny", Action = local.vpc_permissions, Resource = "*", Condition = { ArnEquals = { "lambda:SourceFunctionArn" = local.worker_functions[each.key] } } },
       { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.worker[each.key].arn}:*" },
       ], [for key, release in local.releases : {
         Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.release_worker[key].arn}:*"
