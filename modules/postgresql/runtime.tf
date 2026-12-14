@@ -12,8 +12,9 @@ locals {
   registry_repositories = compact([for image in [var.images.beacon, var.images.postgres] : try(
     "arn:aws:ecr:${local.region}:${local.account}:repository/${regex("^[^/]+/(.+)@sha256:", image)[0]}", "")
   ])
-  ssm_wake_versions = sort([for route in values(local.ssm_active) : route.worker_arn])
-  wake_versions     = concat(local.canary_armed ? [local.canary_worker_version_arn] : [], local.ssm_wake_versions)
+  ssm_wake_versions  = sort([for route in values(local.ssm_active) : route.worker_arn])
+  step_wake_versions = concat(local.ssm_wake_versions, sort(values(local.release_worker_arns)))
+  wake_versions      = concat(local.canary_armed ? [local.canary_worker_version_arn] : [], local.step_wake_versions)
   database_environment = {
     BEACON_ACCOUNT            = local.account
     BEACON_INSTALLATION       = var.installation
@@ -72,7 +73,7 @@ resource "aws_iam_role_policy" "storage" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = concat(
-      jsondecode(length(local.ssm_wake_versions) > 0 ? jsonencode([
+      jsondecode(length(local.step_wake_versions) > 0 ? jsonencode([
         { Effect = "Deny", Action = "lambda:InvokeFunction", NotResource = local.wake_versions },
         { Effect = "Allow", Action = "lambda:InvokeFunction", Resource = local.wake_versions },
         ]) : local.canary_armed ? jsonencode([
@@ -153,6 +154,9 @@ resource "aws_ecs_task_definition" "beacon" {
         }, length(local.ssm_active) == 0 ? {} : {
         AWS_DEFAULT_REGION = local.region
         BEACON_SSM_ROUTES  = jsonencode(local.ssm_active)
+        }, length(local.beacon_releases) == 0 ? {} : {
+        AWS_DEFAULT_REGION = local.region
+        BEACON_RELEASES    = jsonencode(local.beacon_releases)
         }, local.canary_bound ? {
         BEACON_ACCOUNT = local.account
         BEACON_CANARY_CONFIG = jsonencode({

@@ -169,3 +169,32 @@ variable "ssm_qualifications" {
     error_message = "An SSM qualification requires one dedicated account and instance, three exact document pins, and a reviewed numeric Worker version before activation."
   }
 }
+
+variable "releases" {
+  description = "Releases that Beacon takes through a pipeline: the text that jaws core enrollment printed, and the reviewed Worker version of each deployment to activate. Leave a version out to stage its Worker."
+  type = object({
+    enrollment      = string
+    worker_versions = optional(map(map(string)), {})
+  })
+  default = null
+  validation {
+    condition = var.releases == null ? true : try(alltrue(flatten([
+      for project, deployments in jsondecode(var.releases.enrollment) : [for deployment, entry in deployments : [
+        entry.beacon.enrollment_digest == "sha256:${sha256(entry.worker_enrollment)}",
+        jsondecode(entry.worker_enrollment).project == project,
+        jsondecode(entry.worker_enrollment).deployment == deployment,
+        length(jsondecode(entry.worker_enrollment).stages) > 0,
+        length(entry.worker_enrollment) <= 3500,
+      ]]
+    ])), false)
+    error_message = "Pass the unchanged output of jaws core enrollment. Each digest must cover the Worker's configuration beside it."
+  }
+  validation {
+    condition = var.releases == null ? true : try(alltrue(flatten([
+      for project, versions in var.releases.worker_versions : [for deployment, version in versions :
+        can(regex("^[1-9][0-9]{0,15}$", version)) && can(jsondecode(var.releases.enrollment)[project][deployment].beacon)
+      ]
+    ])), false)
+    error_message = "Name a published Worker version, as a number, only for a deployment in the enrollment."
+  }
+}

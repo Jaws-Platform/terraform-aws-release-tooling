@@ -39,6 +39,21 @@ class CanaryProxyTest(unittest.TestCase):
                 self.assertEqual(proxy.handler(event, None)["statusCode"], 403)
             self.assertEqual(origin.request.call_count, 1)
 
+    def test_private_gateway_forwards_every_operation_route(self):
+        env = {"API_ID": "private", "API_STAGE": "control", "API_ENDPOINT": "vpce-fixture", "BEACON_HOST": "fixture.local"}
+        one = "/v1/projects/orchard/operations/12345678-1234-1234-1234-123456789abc"
+        request = {"apiId": "private", "stage": "control",
+                   "identity": {"caller": "AROAABCDEFGHIJKLMN12:owner", "vpceId": "vpce-fixture"}}
+        origin = Mock()
+        origin.getresponse.return_value = SimpleNamespace(status=200, read=lambda _: b"{}")
+        with patch.dict(os.environ, env), patch.object(proxy, "origin_tls", return_value=Mock()), patch.object(
+                proxy.http.client, "HTTPSConnection", return_value=origin):
+            for action in ("events", "cancel", "approval", "retry", "claim", "report"):
+                event = {"httpMethod": "POST", "path": f"{one}/{action}", "requestContext": request, "body": "{}"}
+                self.assertEqual(proxy.handler(event, None)["statusCode"], 200, action)
+            event = {"httpMethod": "POST", "path": one + "/restart", "requestContext": request, "body": "{}"}
+            self.assertEqual(proxy.handler(event, None)["statusCode"], 404)
+
     def test_canary_paths_use_the_verified_iam_identity(self):
         env = {"API_ID": "fixture", "API_STAGE": "control", "API_ENDPOINT": "vpce-fixture", "BEACON_HOST": "fixture.local"}
         actor = "AROAABCDEFGHIJKLMN12:fixture-session"

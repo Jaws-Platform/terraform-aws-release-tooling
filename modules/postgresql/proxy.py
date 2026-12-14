@@ -14,7 +14,7 @@ import boto3
 
 PROJECT_OPERATIONS = r"/v1/projects/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/operations"
 ADMISSION = re.compile(PROJECT_OPERATIONS)
-PATH = re.compile(PROJECT_OPERATIONS + r"(?:/[a-f0-9-]{36}(?:/(?:events|cancel|approval|claim|report))?)?")
+PATH = re.compile(PROJECT_OPERATIONS + r"(?:/[a-f0-9-]{36}(?:/(?:events|cancel|approval|retry|claim|report))?)?")
 CANARY = re.compile(r"/v1/projects/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/operations/"
                     r"[a-f0-9-]{36}/canary/(?P<action>wake|claim|report)")
 PRINCIPAL = re.compile(r"AROA[A-Z0-9]{12,28}:[A-Za-z0-9_+=,.@-]{2,64}")

@@ -1,0 +1,55 @@
+{
+  "orchard": {
+    "nightly": {
+      "beacon": {
+        "pipeline": "development-only",
+        "template": {
+          "stage": [
+            {
+              "name": "dev",
+              "check": "image"
+            }
+          ]
+        },
+        "enrollment_digest": "sha256:cf8ddeaa8c9c5cd04bfeea5b7a49de268d39c08c2a2eb81b9c1169f57517433d",
+        "deploy_seconds": {
+          "dev": 600
+        }
+      },
+      "worker_enrollment": "{\"schema\":\"jaws.enrollment/1\",\"project\":\"orchard\",\"deployment\":\"nightly\",\"region\":\"us-east-1\",\"stages\":[{\"name\":\"dev\",\"account\":\"222222222222\",\"role\":\"role/orchard-release\",\"instance\":\"i-22222222222222223\",\"repository\":\"222222222222.dkr.ecr.us-east-1.amazonaws.com/orchard-nightly\",\"observe\":{\"name\":\"orchard-observe\",\"version\":\"3\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"apply\":{\"name\":\"orchard-apply\",\"version\":\"3\",\"sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"check\":{\"name\":\"orchard-check\",\"version\":\"2\",\"sha256\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}]}"
+    },
+    "release": {
+      "beacon": {
+        "pipeline": "service-release",
+        "template": {
+          "build": {
+            "dockerfile": {
+              "any": true
+            },
+            "check": "image"
+          },
+          "stage": [
+            {
+              "name": "dev",
+              "check": "image"
+            },
+            {
+              "name": "prod",
+              "approval": "platform-owner",
+              "healthy_for": {
+                "min": "5m",
+                "max": "30m"
+              }
+            }
+          ]
+        },
+        "enrollment_digest": "sha256:f9ab6577f8974a0cb43f72aacfb3f3869244a2b127f8c2294844ebc92445b106",
+        "deploy_seconds": {
+          "dev": 600,
+          "prod": 8100
+        }
+      },
+      "worker_enrollment": "{\"schema\":\"jaws.enrollment/1\",\"project\":\"orchard\",\"deployment\":\"release\",\"region\":\"us-east-1\",\"stages\":[{\"name\":\"dev\",\"account\":\"222222222222\",\"role\":\"role/orchard-release\",\"instance\":\"i-22222222222222222\",\"repository\":\"222222222222.dkr.ecr.us-east-1.amazonaws.com/orchard\",\"observe\":{\"name\":\"orchard-observe\",\"version\":\"3\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"apply\":{\"name\":\"orchard-apply\",\"version\":\"3\",\"sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"check\":{\"name\":\"orchard-check\",\"version\":\"2\",\"sha256\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}},{\"name\":\"prod\",\"account\":\"333333333333\",\"role\":\"role/orchard-release\",\"instance\":\"i-33333333333333333\",\"repository\":\"333333333333.dkr.ecr.us-east-1.amazonaws.com/orchard\",\"observe\":{\"name\":\"orchard-observe\",\"version\":\"3\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"apply\":{\"name\":\"orchard-apply\",\"version\":\"3\",\"sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"approver\":{\"name\":\"platform-owner\",\"public_key\":\"ed25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\"}}]}"
+    }
+  }
+}
