@@ -22,7 +22,7 @@ When upgrading an installed API, review the method and integration changes, a ne
 
 Set `public_admission = true` on the exact entry in `projects[project].publishers[deployment]` to accept release requests from hosted CI. Leave it unset for a private-only publisher. Deployments that share an IAM role must agree on this setting because the public route authenticates the role at the project boundary. Once enabled, `public_beacon_api` supplies the execution ARN and stage to the CI publisher module. When enrolling from scratch, create the role against the private endpoint first, bind its immutable role ID here, then update the role and CI binding to the public endpoint.
 
-The regional API exposes only `POST /v1/projects/{project}/operations` for each opted-in project. API Gateway requires AWS IAM authentication and allows only the enrolled public publisher roles for that project. The existing Lambda proxy verifies the gateway and forwards the verified IAM principal over mutual TLS. Beacon checks the original project, role ID, deployment, repository and policy revision and returns the durable operation ID. The task and Worker routes remain private. The public entry point adds no always-on compute.
+The regional API exposes `POST /v1/projects/{project}/operations` for each opted-in project, and for a project with a [release](#releases-through-a-pipeline) the routes to read and decide. API Gateway requires AWS IAM authentication and allows only the enrolled public publisher roles for that project. The existing Lambda proxy verifies the gateway and forwards the verified IAM principal over mutual TLS. Beacon checks the original project, role ID, deployment, repository and policy revision and returns the durable operation ID. The task and Worker routes remain private. The public entry point adds no always-on compute.
 
 ## Owner bootstrap and recovery
 
@@ -75,3 +75,41 @@ needs trust and permissions scoped to that instance and those documents.
 Enroll the exact publisher and Worker methods in the VPC endpoint policy
 managed by the network owner. Review any existing PostgreSQL writer handoff
 separately before applying runtime task changes.
+
+## Releases through a pipeline
+
+`releases` installs the deployments whose releases Beacon takes through the stages of their pipeline. It needs a Beacon newer than v0.13.0 and a Worker newer than v0.11.0. The owner's guide in JAWS Core, `docs/releases.md`, explains how to write the targets and make an approver's key.
+
+```hcl
+releases = {
+  enrollment = file("${path.module}/enrollment.json") # printed by jaws core enrollment
+  worker_versions = {
+    catalog-api = { release = "7" } # leave it out to stage the Worker
+  }
+}
+```
+
+Each deployment gets a Worker function of its own. All of a project's functions share the project's one Worker role.
+
+1. **Stage.** Apply with the enrollment alone. This publishes each Worker version at zero concurrency and without authority, and Beacon does not know the deployment yet.
+2. **Review.** Read `release_worker_versions`, and compare the enrollment with your files.
+3. **Activate.** Name the version in `worker_versions` and apply again. Beacon gets the deployment's entry and may wake that version alone. The Worker may claim and report for its project, and may assume the role of each stage in its enrollment. This changes Beacon's task, so follow the writer handoff under [Owner bootstrap and recovery](#owner-bootstrap-and-recovery).
+
+A new Worker image or a changed enrollment publishes a new version, and the plan then fails for a version that is no longer the latest. Stage and activate again. A changed enrollment also holds an open release, so finish or cancel it first. To stop a Worker at once, set its reserved concurrency to zero: nothing new begins, and a host finishes what it has already begun.
+
+Each stage's role lives in its workload account. It must trust the project's Worker role, and allow `ssm:SendCommand` on the stage's documents and instance, `ssm:GetCommandInvocation`, and `ecr:DescribeImages` on its repository. The publisher of a deployment must push to the first stage's repository. A project with a release cannot also have an SSM qualification or the canary.
+
+### Decide from outside the Tooling network
+
+Set `public = true` on an operator to let it look after releases over the public API. It reaches only the routes that its roles need, and only in projects with a release:
+
+| Route | Callers |
+| --- | --- |
+| `POST /operations` | Publishers with `public_admission` |
+| `GET /operations/ID` | Those publishers, and public operators with `reader` |
+| `POST /operations/ID/approval` | Public operators with `issuer` |
+| `POST /operations/ID/cancel` and `/retry` | Public operators with `canceller` |
+
+Every other caller and route is refused, and API Gateway authenticates each call with IAM. The Worker's routes, the events and the list stay private. An approval still needs the approver's signature, which the Worker checks with a key that Beacon does not have.
+
+The operator's role also needs `execute-api:Invoke` on these routes in its own policy if it lives in another account. The `ci-publisher` module gives a publisher what it needs.
