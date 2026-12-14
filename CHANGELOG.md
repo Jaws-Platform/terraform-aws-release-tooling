@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/Jaws-Platform/terraform-aws-release-tooling/compare/v0.6.1...v0.7.0) (2026-12-14)
+
+
+### Features
+
+* **tooling:** install releases that run through a pipeline ([#19](https://github.com/Jaws-Platform/terraform-aws-release-tooling/issues/19)) ([2f7255f](https://github.com/Jaws-Platform/terraform-aws-release-tooling/commit/2f7255fc6f044f8bf21cd66df6f1b7d8448b5331))
+
 ## [0.6.1](https://github.com/Jaws-Platform/terraform-aws-release-tooling/compare/v0.6.0...v0.6.1) (2026-12-11)
 
 
