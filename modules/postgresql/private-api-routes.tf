@@ -5,6 +5,7 @@ locals {
     events   = "GET"
     approval = "POST"
     cancel   = "POST"
+    retry    = "POST"
     claim    = "POST"
     report   = "POST"
   }

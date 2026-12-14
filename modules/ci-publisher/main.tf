@@ -15,8 +15,10 @@ locals {
   account        = data.aws_caller_identity.current.account_id
   region         = data.aws_region.current.region
   repository_arn = "arn:aws:ecr:${local.region}:${local.account}:repository/${var.repository_name}"
-  project_route  = "${var.beacon_api.execution_arn}/${var.beacon_api.stage}/POST/v1/projects/${var.project}/operations"
-  oidc_issuer    = "token.actions.githubusercontent.com"
+  beacon_routes = [for route in ["POST/v1/projects/${var.project}/operations", "GET/v1/projects/${var.project}/operations/*"] :
+    "${var.beacon_api.execution_arn}/${var.beacon_api.stage}/${route}"
+  ]
+  oidc_issuer = "token.actions.githubusercontent.com"
 }
 
 resource "aws_ecr_repository" "entry" {
@@ -97,7 +99,7 @@ resource "aws_iam_role_policy" "publisher" {
         ]
         Resource = local.repository_arn
       },
-      { Effect = "Allow", Action = "execute-api:Invoke", Resource = local.project_route },
+      { Effect = "Allow", Action = "execute-api:Invoke", Resource = local.beacon_routes },
     ]
   })
 }

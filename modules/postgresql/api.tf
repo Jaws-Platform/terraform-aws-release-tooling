@@ -32,6 +32,11 @@ locals {
   publisher_routes = {
     for project in keys(local.publisher_principals) : project => "${aws_api_gateway_rest_api.beacon.execution_arn}/${local.stage}/POST/v1/projects/${project}/operations"
   }
+  # CI follows the releases that it submits. Beacon shows a publisher nothing else.
+  publisher_route_documents = {
+    for project, submit in local.publisher_routes : project =>
+    contains(local.release_projects, project) ? jsonencode([submit, local.worker_routes[project]]) : jsonencode(submit)
+  }
   api_clients  = distinct(concat(local.operators, local.canary_operators, flatten(values(local.publisher_principals)), [for worker in aws_iam_role.worker : worker.arn]))
   canary_bound = try(var.canary.worker_version != null, false)
   canary_armed = local.canary_bound && try(var.canary.worker_concurrency == 1, false)
@@ -81,7 +86,8 @@ locals {
     for project, read in local.worker_routes : project => (
       local.canary_armed && project == local.canary_project ?
       jsonencode([read, "${local.canary_route}/claim", "${local.canary_route}/report"]) :
-      contains(keys(local.ssm_active), project) ? jsonencode(concat([read], local.ssm_worker_routes[project])) : jsonencode(read)
+      contains(keys(local.ssm_active), project) ? jsonencode(concat([read], local.ssm_worker_routes[project])) :
+      contains(local.active_release_projects, project) ? jsonencode(concat([read], local.release_worker_routes[project])) : jsonencode(read)
     )
   }
   grants = {
@@ -128,8 +134,8 @@ resource "aws_api_gateway_rest_api_policy" "private" {
           { Effect = "Deny", Principal = "*", Action = "execute-api:Invoke", Resource = "execute-api:/*",
           Condition = { ArnEquals = { "aws:PrincipalArn" = local.canary_operators } } },
           ])), flatten([for project, roles in local.publisher_principals : [
-          { Effect = "Allow", Principal = { AWS = roles }, Action = "execute-api:Invoke", Resource = local.publisher_routes[project] },
-          { Effect = "Deny", Principal = "*", Action = "execute-api:Invoke", NotResource = local.publisher_routes[project],
+          { Effect = "Allow", Principal = { AWS = roles }, Action = "execute-api:Invoke", Resource = jsondecode(local.publisher_route_documents[project]) },
+          { Effect = "Deny", Principal = "*", Action = "execute-api:Invoke", NotResource = jsondecode(local.publisher_route_documents[project]),
           Condition = { ArnEquals = { "aws:PrincipalArn" = roles } } },
     ]]))
   })
@@ -157,6 +163,16 @@ resource "aws_api_gateway_rest_api_policy" "private" {
         ])
       )
       error_message = "Each private SSM qualification requires a distinct workload account and the enrolled publisher repository for the exact project and deployment."
+    }
+    precondition {
+      condition = (
+        length(local.releases) == length(flatten([for deployments in values(local.release_enrollment) : keys(deployments)])) &&
+        alltrue([for release in values(local.releases) :
+          try(local.ci_publishers[release.project][release.deployment].source_repository == release.stages[0].repository, false) &&
+          !contains(keys(var.ssm_qualifications), release.project) && release.project != local.canary_project
+        ])
+      )
+      error_message = "Each release needs its project, a publisher for its deployment that pushes to the first stage's repository, and no SSM qualification or canary in the same project."
     }
     precondition {
       condition = var.canary == null ? length(local.canary_operators) == 0 : (
@@ -268,7 +284,7 @@ resource "aws_lambda_function" "proxy" {
       API_ENDPOINT     = var.network.api_endpoint
       BEACON_HOST      = "${aws_service_discovery_service.beacon.name}.${var.network.discovery_domain}"
       PROXY_TLS_SECRET = var.secrets.proxy_secret_arn
-    }, local.public_admission_enabled ? { PUBLIC_API_ID = aws_api_gateway_rest_api.public[0].id } : {})
+    }, local.public_enabled ? { PUBLIC_API_ID = aws_api_gateway_rest_api.public[0].id } : {})
   }
   depends_on = [aws_iam_role_policy.proxy]
 }
@@ -296,7 +312,12 @@ resource "aws_iam_role_policy" "worker" {
       { Effect = "Deny", Action = "lambda:InvokeFunction", Resource = aws_lambda_function.proxy.arn },
       { Effect = "Allow", Action = local.vpc_permissions, Resource = "*" },
       { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.worker[each.key].arn}:*" },
-      ], local.canary_armed && each.key == local.canary_project ? [
+      ], [for key, release in local.releases : {
+        Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.release_worker[key].arn}:*"
+        } if release.project == each.key], [for statement in [
+        { Effect = "Allow", Action = "sts:AssumeRole", Resource = try(local.release_roles[each.key], []) },
+        { Effect = "Deny", Action = "sts:AssumeRole", NotResource = try(local.release_roles[each.key], []) }
+      ] : statement if contains(local.active_release_projects, each.key)], local.canary_armed && each.key == local.canary_project ? [
       { Effect = "Allow", Action = "sts:AssumeRole", Resource = var.canary.provider_role_arn }
       ] : [], contains(keys(local.ssm_active), each.key) ? [
       { Effect = "Allow", Action = "sts:AssumeRole", Resource = local.ssm_enrolled[each.key].target.deployment_role },

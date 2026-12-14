@@ -106,6 +106,7 @@ run "private_paused_defaults" {
       "arn:aws:execute-api:us-east-1:000000000000:fixture/control/GET/v1/projects/*/operations/*/events",
       "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/*/operations/*/approval",
       "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/*/operations/*/cancel",
+      "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/*/operations/*/retry",
       "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/*/operations/*/claim",
       "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/*/operations/*/report",
     ])
