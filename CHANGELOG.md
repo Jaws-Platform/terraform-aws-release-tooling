@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.8.0](https://github.com/Jaws-Platform/terraform-aws-release-tooling/compare/v0.7.1...v0.8.0) (2026-12-15)
+
+
+### ⚠ BREAKING CHANGES
+
+* **tooling:** remove the canary, ssm qualifications and the paused project worker ([#23](https://github.com/Jaws-Platform/terraform-aws-release-tooling/issues/23))
+
+### Features
+
+* **tooling:** remove the canary, ssm qualifications and the paused project worker ([#23](https://github.com/Jaws-Platform/terraform-aws-release-tooling/issues/23)) ([f6da16d](https://github.com/Jaws-Platform/terraform-aws-release-tooling/commit/f6da16df7cfe9724cb266284311133966290ae9e))
+
 ## [0.7.1](https://github.com/Jaws-Platform/terraform-aws-release-tooling/compare/v0.7.0...v0.7.1) (2026-12-14)
 
 
