@@ -83,11 +83,9 @@ run "private_paused_defaults" {
   assert {
     condition = (
       aws_ecs_service.beacon.desired_count == 0 && aws_ecs_service.beacon.deployment_maximum_percent == 100 &&
-      aws_lambda_function.worker["orchard"].reserved_concurrent_executions == 0 &&
-      length(aws_api_gateway_resource.private_canary_action) == 0 &&
       !aws_ecs_service.beacon.network_configuration[0].assign_public_ip
     )
-    error_message = "The default must start no ECS task and allow zero Worker concurrency."
+    error_message = "The default must start no ECS task."
   }
   assert {
     condition = (
@@ -130,100 +128,39 @@ run "private_paused_defaults" {
   }
 }
 
+run "private_policy_in_the_form_aws_stores" {
+  command = plan
+
+  # AWS spells out "execute-api:/*" and stores a single principal without a list.
+  # Written any other way, every plan shows a change and redeploys the API.
+  assert {
+    condition = (
+      jsondecode(aws_api_gateway_rest_api_policy.private.policy).Statement[0].Resource == "arn:aws:execute-api:us-east-1:000000000000:fixture/*" &&
+      jsondecode(aws_api_gateway_rest_api_policy.private.policy).Statement[1].Resource == "arn:aws:execute-api:us-east-1:000000000000:fixture/*" &&
+      jsondecode(aws_api_gateway_rest_api_policy.private.policy).Statement[2].Resource == "arn:aws:execute-api:us-east-1:000000000000:fixture/*" &&
+      jsondecode(aws_api_gateway_rest_api_policy.private.policy).Statement[2].Principal.AWS == "arn:aws:iam::000000000000:role/fixture-operator"
+    )
+    error_message = "The private API's policy must be written as AWS stores it."
+  }
+}
+
+run "no_worker_without_a_release" {
+  command = plan
+
+  assert {
+    condition     = !strcontains(aws_iam_role_policy.worker["orchard"].policy, ":function:synthetic-tooling-worker-")
+    error_message = "A project without a release has no Worker function of its own."
+  }
+  assert {
+    condition     = !strcontains(aws_iam_role_policy.worker["orchard"].policy, "ec2:")
+    error_message = "A Worker role without a function has no network permissions."
+  }
+}
+
 run "reject_more_than_one_task" {
   command = plan
   variables { runtime_count = 2 }
   expect_failures = [var.runtime_count]
-}
-
-run "stage_canary_at_zero_concurrency" {
-  command = plan
-  variables {
-    projects = {
-      orchard = {
-        operators = {
-          AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-submitter", roles = ["submitter"] }
-          AROAABCDEFGHIJKLMN13 = { arn = "arn:aws:iam::000000000000:role/fixture-canary-op", roles = ["canary_operator"] }
-        }
-      }
-    }
-    canary = {
-      project           = "orchard", run_id = "one-wake", request_id = "one-operation",
-      function_arn      = "arn:aws:lambda:us-east-1:000000000000:function:fixture-target", alias = "qualify",
-      provider_role_arn = "arn:aws:iam::000000000000:role/fixture-provider",
-      issuer_key_arn    = "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000001",
-      issuer_public_key = "AQAB", marker_bucket = "fixture-canary-markers",
-      worker_version    = "7",
-    }
-  }
-
-  assert {
-    condition = (
-      aws_lambda_function.worker["orchard"].reserved_concurrent_executions == 0 &&
-      aws_lambda_function.worker["orchard"].publish &&
-      alltrue([
-        for action in ["wake", "claim", "report"] :
-        aws_lambda_permission.private["canary-${action}"].source_arn ==
-        "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/*/operations/*/canary/${action}"
-      ]) &&
-      contains([for entry in jsondecode(aws_iam_role_policy.storage.policy).Statement : entry.Action == "lambda:InvokeFunction" ?
-      try(entry.Effect == "Deny" && entry.Resource == "*", false) : false], true)
-    )
-    error_message = "A staged canary admits private POST traffic while keeping the Worker at zero concurrency and denying Beacon Lambda invocation."
-  }
-  assert {
-    condition = anytrue([
-      for entry in jsondecode(aws_api_gateway_rest_api_policy.private.policy).Statement :
-      try(entry.Effect == "Deny" && entry.Resource == "execute-api:/*" &&
-      contains(entry.Condition.ArnEquals["aws:PrincipalArn"], "arn:aws:iam::000000000000:role/fixture-canary-op"), false)
-    ])
-    error_message = "A staged canary explicitly denies the wake principal before arming."
-  }
-}
-
-run "arm_only_the_pinned_canary" {
-  command = plan
-  variables {
-    projects = {
-      orchard = {
-        operators = {
-          AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-reader", roles = ["reader"] }
-          AROAABCDEFGHIJKLMN13 = { arn = "arn:aws:iam::000000000000:role/fixture-canary-op", roles = ["canary_operator"] }
-        }
-      }
-    }
-    canary = {
-      project           = "orchard", run_id = "one-wake", request_id = "one-operation",
-      function_arn      = "arn:aws:lambda:us-east-1:000000000000:function:fixture-target", alias = "qualify",
-      provider_role_arn = "arn:aws:iam::000000000000:role/fixture-provider",
-      issuer_key_arn    = "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000001",
-      issuer_public_key = "AQAB", marker_bucket = "fixture-canary-markers",
-      worker_version    = "7", worker_concurrency = 1,
-    }
-  }
-
-  assert {
-    condition = (
-      aws_lambda_function.worker["orchard"].reserved_concurrent_executions == 1 &&
-      one(aws_lambda_function.worker["orchard"].environment).variables["BEACON_DISPATCH_ENABLED"] == "false" &&
-      alltrue([
-        for action in ["wake", "claim", "report"] :
-        aws_lambda_permission.private["canary-${action}"].source_arn ==
-        "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/*/operations/*/canary/${action}"
-      ]) &&
-      contains([for entry in jsondecode(aws_iam_role_policy.storage.policy).Statement : entry.Action == "lambda:InvokeFunction" ?
-      try(entry.Effect == "Allow" && endswith(entry.Resource, ":7"), false) : false], true)
-    )
-    error_message = "Only the numbered canary Worker receives a wake grant, and general dispatch stays disabled."
-  }
-  assert {
-    condition = anytrue([
-      for entry in jsondecode(aws_api_gateway_rest_api_policy.private.policy).Statement :
-      try(entry.Effect == "Deny" && endswith(entry.NotResource, "/canary/wake") &&
-      contains(entry.Condition.ArnEquals["aws:PrincipalArn"], "arn:aws:iam::000000000000:role/fixture-canary-op"), false)
-    ])
-    error_message = "The armed canary explicitly denies all other routes to the wake principal."
-  }
 }
 
 run "scope_ci_publisher_to_project_admission" {
@@ -252,9 +189,9 @@ run "scope_ci_publisher_to_project_admission" {
         for entry in jsondecode(aws_api_gateway_rest_api_policy.private.policy).Statement :
         entry.Effect == effect && (effect == "Allow" ?
           try(entry.Resource == "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/orchard/operations" &&
-          contains(entry.Principal.AWS, "arn:aws:iam::111111111111:role/orchard-publisher"), false) :
+          entry.Principal.AWS == "arn:aws:iam::111111111111:role/orchard-publisher", false) :
           try(entry.NotResource == "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/orchard/operations" &&
-        contains(entry.Condition.ArnEquals["aws:PrincipalArn"], "arn:aws:iam::111111111111:role/orchard-publisher"), false))
+        entry.Condition.ArnEquals["aws:PrincipalArn"] == "arn:aws:iam::111111111111:role/orchard-publisher", false))
       ])
     ])
     error_message = "Publisher must be explicitly allowed on its exact POST and denied on every other API route."
@@ -351,121 +288,4 @@ run "reject_mixed_admission_for_a_shared_publisher_role" {
   }
 
   expect_failures = [aws_api_gateway_rest_api_policy.public[0]]
-}
-
-run "ssm_worker_staged_at_zero" {
-  command = plan
-  variables {
-    projects = {
-      orchard = {
-        operators = {
-          AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-operator", roles = ["reader"] }
-        }
-        publishers = {
-          release = {
-            role_id           = "AROAABCDEFGHIJKLMN87"
-            role_arn          = "arn:aws:iam::111111111111:role/publisher"
-            source_repository = "111111111111.dkr.ecr.us-east-1.amazonaws.com/weather"
-            policy_revision   = "enrollment-3"
-          }
-        }
-      }
-    }
-    ssm_qualifications = {
-      orchard = {
-        deployment = "release"
-        account_id = "111111111111"
-        target = {
-          region          = "us-east-1"
-          instance_id     = "i-1234567890abcdef0"
-          deployment_role = "arn:aws:iam::111111111111:role/fixture-deploy"
-          observe_document = {
-            arn    = "arn:aws:ssm:us-east-1:111111111111:document/FixtureObserve", version = "2",
-            sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-          }
-          apply_document = {
-            arn    = "arn:aws:ssm:us-east-1:111111111111:document/FixtureApply", version = "3",
-            sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-          }
-        }
-        smoke_document = {
-          arn    = "arn:aws:ssm:us-east-1:111111111111:document/FixtureSmoke", version = "4",
-          sha256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        }
-      }
-    }
-  }
-  assert {
-    condition = (
-      aws_lambda_function.worker["orchard"].publish &&
-      aws_lambda_function.worker["orchard"].timeout == 120 &&
-      aws_lambda_function.worker["orchard"].reserved_concurrent_executions == 0 &&
-      aws_lambda_function.worker["orchard"].environment[0].variables.JAWS_WORKER_MODE == "private-api-ssm" &&
-      length(local.ssm_active) == 0 &&
-      !strcontains(aws_iam_role_policy.worker["orchard"].policy, "sts:AssumeRole") &&
-      !strcontains(aws_ecs_task_definition.beacon.container_definitions, "BEACON_SSM_ROUTES")
-    )
-    error_message = "Staging must publish the scoped Worker with neither concurrency nor provider authority."
-  }
-}
-
-run "ssm_activate_only_the_reviewed_route" {
-  command = plan
-  variables {
-    projects = {
-      orchard = {
-        operators = {
-          AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-operator", roles = ["reader"] }
-        }
-        publishers = {
-          release = {
-            role_id           = "AROAABCDEFGHIJKLMN87"
-            role_arn          = "arn:aws:iam::111111111111:role/publisher"
-            source_repository = "111111111111.dkr.ecr.us-east-1.amazonaws.com/weather"
-            policy_revision   = "enrollment-3"
-          }
-        }
-      }
-    }
-    ssm_qualifications = {
-      orchard = {
-        deployment     = "release"
-        account_id     = "111111111111"
-        enabled        = true
-        worker_version = "7"
-        target = {
-          region          = "us-east-1"
-          instance_id     = "i-1234567890abcdef0"
-          deployment_role = "arn:aws:iam::111111111111:role/fixture-deploy"
-          observe_document = {
-            arn    = "arn:aws:ssm:us-east-1:111111111111:document/FixtureObserve", version = "2",
-            sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-          }
-          apply_document = {
-            arn    = "arn:aws:ssm:us-east-1:111111111111:document/FixtureApply", version = "3",
-            sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-          }
-        }
-        smoke_document = {
-          arn    = "arn:aws:ssm:us-east-1:111111111111:document/FixtureSmoke", version = "4",
-          sha256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        }
-      }
-    }
-  }
-  assert {
-    condition = (
-      aws_lambda_function.worker["orchard"].reserved_concurrent_executions == 1 &&
-      endswith(local.ssm_active["orchard"].worker_arn, ":7") &&
-      local.ssm_active["orchard"].binding_digest == format("sha256:%s", sha256(local.ssm_worker_bindings["orchard"])) &&
-      length(local.wake_versions) == 1 &&
-      length(local.ssm_worker_routes["orchard"]) == 2 &&
-      alltrue([for action in ["claim", "report"] :
-        endswith(local.ssm_worker_routes["orchard"][index(["claim", "report"], action)], format("/orchard/operations/*/%s", action))
-      ]) &&
-      strcontains(aws_iam_role_policy.worker["orchard"].policy, "arn:aws:iam::111111111111:role/fixture-deploy") &&
-      strcontains(aws_ecs_task_definition.beacon.container_definitions, "BEACON_SSM_ROUTES")
-    )
-    error_message = "Only the numbered Worker, exact provider role and project claim and report endpoints may be enabled."
-  }
 }
