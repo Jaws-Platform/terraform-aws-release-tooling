@@ -71,9 +71,10 @@ resource "aws_api_gateway_rest_api" "beacon" {
   }
 }
 
-resource "aws_api_gateway_rest_api_policy" "private" {
-  rest_api_id = aws_api_gateway_rest_api.beacon.id
-  policy = jsonencode({
+# The private API's policy, as the module writes it. AWS hands it back in its
+# own form, so the deployment hashes this document, never the resource's value.
+locals {
+  private_api_policy = jsonencode({
     Version = "2012-10-17"
     Statement = concat([
       { Effect = "Deny", Principal = "*", Action = "execute-api:Invoke", Resource = local.any_route,
@@ -89,6 +90,11 @@ resource "aws_api_gateway_rest_api_policy" "private" {
           Condition = { ArnEquals = { "aws:PrincipalArn" = try(one(roles), roles) } } },
     ]]))
   })
+}
+
+resource "aws_api_gateway_rest_api_policy" "private" {
+  rest_api_id = aws_api_gateway_rest_api.beacon.id
+  policy      = local.private_api_policy
   lifecycle {
     precondition {
       condition = (
@@ -120,10 +126,10 @@ resource "aws_api_gateway_deployment" "beacon" {
       paths   = local.private_routes
       methods = aws_api_gateway_method.private
       routes  = aws_api_gateway_integration.private
-      policy  = aws_api_gateway_rest_api_policy.private.policy
+      policy  = local.private_api_policy
     }))
   }
-  depends_on = [aws_lambda_permission.private]
+  depends_on = [aws_lambda_permission.private, aws_api_gateway_rest_api_policy.private]
   lifecycle { create_before_destroy = true }
 }
 

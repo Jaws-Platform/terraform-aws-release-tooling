@@ -410,3 +410,26 @@ run "refuse_a_public_owner_without_a_release" {
   }
   expect_failures = [aws_api_gateway_rest_api_policy.public[0]]
 }
+
+# AWS hands the private API's policy back in its own form, so after an apply
+# the resource's value is not the one planned. A deployment hash that read it
+# changed during the apply, and the apply stopped with "Provider produced
+# inconsistent final plan". Mocks may not change a configured value, so this
+# pins the hash to the document the module writes.
+run "the_private_api_redeploys_for_the_policy_it_writes" {
+  command = plan
+
+  assert {
+    condition     = aws_api_gateway_rest_api_policy.private.policy == local.private_api_policy
+    error_message = "The private API must carry the policy document the module writes."
+  }
+  assert {
+    condition = aws_api_gateway_deployment.beacon.triggers.configuration == sha256(jsonencode({
+      paths   = local.private_routes
+      methods = aws_api_gateway_method.private
+      routes  = aws_api_gateway_integration.private
+      policy  = local.private_api_policy
+    }))
+    error_message = "The deployment must hash the policy document the module writes."
+  }
+}
