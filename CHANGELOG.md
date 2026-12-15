@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/Jaws-Platform/terraform-aws-release-tooling/compare/v0.8.0...v0.8.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **tooling:** hash the private api policy the module writes ([#25](https://github.com/Jaws-Platform/terraform-aws-release-tooling/issues/25)) ([0876b2c](https://github.com/Jaws-Platform/terraform-aws-release-tooling/commit/0876b2cd708ead7d3d1f0c522cc59e2fa2426dde))
+
 ## [0.8.0](https://github.com/Jaws-Platform/terraform-aws-release-tooling/compare/v0.7.1...v0.8.0) (2026-12-15)
 
 
