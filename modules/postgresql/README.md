@@ -2,7 +2,7 @@
 
 This module defines the first paused Beacon installation. One private 0.25 vCPU and 1 GiB ARM64 Fargate task contains Beacon and PostgreSQL. PostgreSQL listens on loopback and opens only the supplied S3 Files access point. A private REST API uses AWS IAM authorization and forwards requests through a Lambda proxy to the task over mutual TLS. The project Worker uses SigV4 to read its own project.
 
-The ECS desired count defaults to zero. Project Worker concurrency is zero and the task cannot invoke Lambda. The private API rejects claims and reports. Workers have no workload permissions. Use a separate change for live dispatch after installation acceptance.
+The ECS desired count defaults to zero. A project has no Worker function until it has a [release](#releases-through-a-pipeline), and the task cannot invoke Lambda. The private API rejects claims and reports. Workers have no workload permissions. Use a separate change for live dispatch after installation acceptance.
 
 ## Installation bindings
 
@@ -30,51 +30,6 @@ The regional API exposes `POST /v1/projects/{project}/operations` for each opted
 2. The PostgreSQL image claims `<installation>/writer.json` with `If-None-Match: *`. The runtime can create but cannot remove a grant. Stop the old task and positively verify it and any one-off writers have stopped before the owner clears the current grant. Preserve previous object versions. Losing the current task pauses service until the owner performs this step. A single ECS desired count alone is insufficient.
 3. Take and independently verify a protected base backup. The task archives WAL every five minutes when active, using conditional creates and versioning in a separate bucket. Confirm WAL replay and provider reconciliation from independently read backups before relying on the 15-minute state-loss and two-hour verified-dispatch targets. Keep the service paused during recovery.
 4. Start one task when the owner-approved bindings have passed. Exercise authenticated admission, status and cancellation, wrong-project reads, a direct proxy invocation denial, and the wrong TLS peer. Confirm claims and reports return `dispatch_paused`. Compare image digests, mount and database identity, and prove an overlapping writer loses the S3 conditional grant. The normal plan leaves the Worker disabled.
-
-## One-operation canary
-
-The optional `canary` object stages a separate qualification route. Leave
-`worker_version` unset and `worker_concurrency` at zero to publish and inspect
-the Worker. Bind its observed numbered version and install the candidate Beacon
-with zero concurrency first. If the paired task changes, stage its replacement
-under the existing owner-controlled stop and writer-grant procedure. Arming
-sets `worker_concurrency=1` for the pinned project version while keeping the
-general dispatch flag false. The proxy integration accepts stage-scoped POST
-during staging so an enrolled submitter can admit the fixture operation at zero
-concurrency. The API explicitly denies the dedicated wake principal at that
-stage. Return concurrency to zero to close the wake, claim and report IAM
-paths. No schedule or event source is created.
-
-Bind one project operator with only `canary_operator`. The existing account
-owner must separately plan the endpoint policy and signed client roles.
-The dedicated operator gets the canary wake route. The project Worker gets the
-canary claim and report routes and may assume only the bound provider role
-during the armed window. Keep that role time-bounded and restrict it to alias
-read and update for the otherwise isolated fixture function and configuration
-read for the exact numbered candidate. Configure an independently protected
-marker bucket whose policy allows the Beacon role to conditionally create only
-this run's two marker keys and disallows their replacement or deletion for the
-recovery window. The exact issuer key policy, provider trust, fixture function,
-versions, base revision and final plan approval are supplied by the caller.
-
-## Private SSM qualification
-
-An optional `ssm_qualifications` entry binds one CI deployment to a separate
-workload account, its stage-local registry, one managed instance and three
-pinned SSM documents. The workload role and target must already be
-enrolled. Each document pin uses the AWS-generated SHA-256 and its numeric
-version. An offline predecessor must be available on the target.
-
-Stage with `enabled = false` and record the resulting `ssm_worker_versions`
-value and the exact binding. The staged Worker has no provider authority or
-concurrency. Activate in a separate reviewed plan with that exact
-`worker_version` and `enabled = true`. The active controller can wake only
-the recorded Worker version. That Worker can use its project's claim/report
-routes and assume only the bound deployment role. The workload role still
-needs trust and permissions scoped to that instance and those documents.
-Enroll the exact publisher and Worker methods in the VPC endpoint policy
-managed by the network owner. Review any existing PostgreSQL writer handoff
-separately before applying runtime task changes.
 
 ## Releases through a pipeline
 
@@ -107,7 +62,7 @@ Before you begin:
 
 **To stop a Worker at once,** set its reserved concurrency to zero by hand: nothing new begins, and a host finishes what it has already begun. The next apply sets it back, so also remove the version.
 
-Each stage's role lives in its workload account. It must trust the project's Worker role, and allow `ssm:SendCommand` on the stage's documents and instance, `ssm:GetCommandInvocation`, and `ecr:DescribeImages` on its repository. The publisher of a deployment must push to the first stage's repository. A project with a release cannot also have an SSM qualification or the canary.
+Each stage's role lives in its workload account. It must trust the project's Worker role, and allow `ssm:SendCommand` on the stage's documents and instance, `ssm:GetCommandInvocation`, and `ecr:DescribeImages` on its repository. The publisher of a deployment must push to the first stage's repository.
 
 ### Decide from outside the Tooling network
 

@@ -25,12 +25,6 @@ locals {
       method   = method
       resource = aws_api_gateway_resource.private_operation_action[action].id
     }
-    }, {
-    for action, resource in aws_api_gateway_resource.private_canary_action : "canary-${action}" => {
-      path     = "${local.private_operation_path}/canary/${action}"
-      method   = "POST"
-      resource = resource.id
-    }
   })
 }
 
@@ -68,20 +62,6 @@ resource "aws_api_gateway_resource" "private_operation_action" {
   for_each    = local.private_operation_actions
   rest_api_id = aws_api_gateway_rest_api.beacon.id
   parent_id   = aws_api_gateway_resource.private_operation.id
-  path_part   = each.key
-}
-
-resource "aws_api_gateway_resource" "private_canary" {
-  count       = var.canary == null ? 0 : 1
-  rest_api_id = aws_api_gateway_rest_api.beacon.id
-  parent_id   = aws_api_gateway_resource.private_operation.id
-  path_part   = "canary"
-}
-
-resource "aws_api_gateway_resource" "private_canary_action" {
-  for_each    = var.canary == null ? toset([]) : toset(["wake", "claim", "report"])
-  rest_api_id = aws_api_gateway_rest_api.beacon.id
-  parent_id   = aws_api_gateway_resource.private_canary[0].id
   path_part   = each.key
 }
 

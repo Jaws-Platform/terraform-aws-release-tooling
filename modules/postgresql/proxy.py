@@ -17,8 +17,6 @@ OPERATION = PROJECT_OPERATIONS + r"/[a-f0-9-]{36}"
 # What CI and an owner need from outside the Tooling network. The Worker's routes are never public.
 PUBLIC = {"GET": re.compile(OPERATION), "POST": re.compile(f"{PROJECT_OPERATIONS}|{OPERATION}/(?:approval|cancel|retry)")}
 PATH = re.compile(PROJECT_OPERATIONS + r"(?:/[a-f0-9-]{36}(?:/(?:events|cancel|approval|retry|claim|report))?)?")
-CANARY = re.compile(r"/v1/projects/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/operations/"
-                    r"[a-f0-9-]{36}/canary/(?P<action>wake|claim|report)")
 PRINCIPAL = re.compile(r"AROA[A-Z0-9]{12,28}:[A-Za-z0-9_+=,.@-]{2,64}")
 
 
@@ -55,8 +53,7 @@ def handler(event, _context):
     method, path = event.get("httpMethod"), event.get("path", "")
     if is_public and not (method in PUBLIC and PUBLIC[method].fullmatch(path)):
         return response(404, "route_not_found")
-    canary = CANARY.fullmatch(path) if method == "POST" else None
-    if method not in {"GET", "POST"} or not (PATH.fullmatch(path) or canary) or event.get("queryStringParameters"):
+    if method not in {"GET", "POST"} or not PATH.fullmatch(path) or event.get("queryStringParameters"):
         return response(404, "route_not_found")
     try:
         body = (event.get("body") or "").encode()
@@ -67,8 +64,7 @@ def handler(event, _context):
     if len(body) > 16384 or (method == "GET" and body):
         return response(400, "invalid_request")
 
-    timeout = 24 if canary and canary["action"] == "wake" else 6
-    origin = http.client.HTTPSConnection(os.environ["BEACON_HOST"], 8443, timeout=timeout, context=origin_tls())
+    origin = http.client.HTTPSConnection(os.environ["BEACON_HOST"], 8443, timeout=6, context=origin_tls())
     try:
         origin.request(method, path, body, {"Content-Type": "application/json", "X-JAWS-Principal": principal})
         reply = origin.getresponse()

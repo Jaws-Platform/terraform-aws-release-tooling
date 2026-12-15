@@ -128,20 +128,16 @@ run "staged_releases_can_do_nothing" {
     error_message = "A staged Worker has no authority, and Beacon does not know the release."
   }
   assert {
-    condition     = aws_lambda_function.worker["orchard"].reserved_concurrent_executions == 0 && aws_lambda_function.worker["orchard"].environment[0].variables.JAWS_WORKER_MODE == "private-api-paused"
-    error_message = "The project's earlier Worker stays paused."
-  }
-  assert {
     condition = alltrue([for project, functions in {
-      orchard = [for worker in concat([aws_lambda_function.worker["orchard"]], values(aws_lambda_function.release_worker)) : worker.function_name]
-      weather = [aws_lambda_function.worker["weather"].function_name]
+      orchard = [for worker in values(aws_lambda_function.release_worker) : worker.function_name]
+      weather = []
       } : jsonencode([
         for entry in jsondecode(aws_iam_role_policy.worker[project].policy).Statement :
         [toset(entry.Action), entry.Resource, toset(entry.Condition.ArnEquals["lambda:SourceFunctionArn"])] if entry.Effect == "Deny" && try(contains(entry.Action, "ec2:CreateNetworkInterface"), false)
-        ]) == jsonencode([[
+        ]) == jsonencode([for names in [functions] : [
           toset(one([for entry in jsondecode(aws_iam_role_policy.worker[project].policy).Statement : entry.Action if entry.Effect == "Allow" && try(contains(entry.Action, "ec2:CreateNetworkInterface"), false)])),
-          "*", toset([for name in functions : "arn:aws:lambda:us-east-1:000000000000:function:${name}"])
-      ]])
+          "*", toset([for name in names : "arn:aws:lambda:us-east-1:000000000000:function:${name}"])
+      ] if length(names) > 0])
     ])
     error_message = "Only the Lambda service may use a Worker's network permissions, and the code of none of its functions."
   }
@@ -207,7 +203,7 @@ run "only_the_reviewed_version_is_active" {
           "arn:aws:execute-api:us-east-1:000000000000:fixture/control/POST/v1/projects/orchard/operations",
           "arn:aws:execute-api:us-east-1:000000000000:fixture/control/GET/v1/projects/orchard/operations/*",
         ]) &&
-      contains(effect == "Allow" ? entry.Principal.AWS : entry.Condition.ArnEquals["aws:PrincipalArn"], "arn:aws:iam::222222222222:role/orchard-publisher"), false)
+      (effect == "Allow" ? entry.Principal.AWS : entry.Condition.ArnEquals["aws:PrincipalArn"]) == "arn:aws:iam::222222222222:role/orchard-publisher", false)
     ])])
     error_message = "CI may submit and read releases, and nothing else."
   }
@@ -268,27 +264,6 @@ run "refuse_a_release_without_its_publisher" {
             policy_revision   = "review-1"
           }
         }
-      }
-    }
-  }
-  expect_failures = [aws_api_gateway_rest_api_policy.private]
-}
-
-run "refuse_a_project_with_another_route" {
-  command = plan
-  variables {
-    ssm_qualifications = {
-      orchard = {
-        deployment = "release"
-        account_id = "222222222222"
-        target = {
-          region           = "us-east-1"
-          instance_id      = "i-1234567890abcdef0"
-          deployment_role  = "arn:aws:iam::222222222222:role/fixture-deploy"
-          observe_document = { arn = "arn:aws:ssm:us-east-1:222222222222:document/FixtureObserve", version = "2", sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
-          apply_document   = { arn = "arn:aws:ssm:us-east-1:222222222222:document/FixtureApply", version = "3", sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
-        }
-        smoke_document = { arn = "arn:aws:ssm:us-east-1:222222222222:document/FixtureSmoke", version = "4", sha256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" }
       }
     }
   }
@@ -421,36 +396,6 @@ run "refuse_a_public_operator_who_could_do_nothing" {
     }
   }
   expect_failures = [aws_api_gateway_rest_api_policy.public[0]]
-}
-
-run "refuse_a_release_in_the_canary_project" {
-  command = plan
-  variables {
-    projects = {
-      orchard = {
-        operators = {
-          AROAABCDEFGHIJKLMN12 = { arn = "arn:aws:iam::000000000000:role/fixture-owner", roles = ["reader"] }
-          AROAABCDEFGHIJKLMN13 = { arn = "arn:aws:iam::000000000000:role/fixture-canary-op", roles = ["canary_operator"] }
-        }
-        publishers = {
-          for deployment, repository in { release = "orchard", nightly = "orchard-nightly" } : deployment => {
-            role_id                               = "AROAABCDEFGHIJKLMN56"
-            role_arn                              = "arn:aws:iam::222222222222:role/orchard-private"
-            source_repository                     = "222222222222.dkr.ecr.us-east-1.amazonaws.com/${repository}"
-            policy_revision                       = "review-1"
-          }
-        }
-      }
-    }
-    canary = {
-      project           = "orchard", run_id = "one-wake", request_id = "one-operation",
-      function_arn      = "arn:aws:lambda:us-east-1:000000000000:function:fixture-target", alias = "qualify",
-      provider_role_arn = "arn:aws:iam::000000000000:role/fixture-provider",
-      issuer_key_arn    = "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000001",
-      issuer_public_key = "AQAB", marker_bucket = "fixture-canary-markers",
-    }
-  }
-  expect_failures = [aws_api_gateway_rest_api_policy.private]
 }
 
 run "refuse_a_public_owner_without_a_release" {

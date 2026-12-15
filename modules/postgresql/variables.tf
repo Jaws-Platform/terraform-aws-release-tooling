@@ -82,7 +82,7 @@ variable "projects" {
       can(regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$", project)) && length(config.operators) > 0 &&
       alltrue([for id, principal in config.operators : can(regex("^AROA[A-Z0-9]{12,28}$", id)) &&
         can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$", principal.arn)) &&
-      length(principal.roles) > 0 && length(setsubtract(principal.roles, ["reader", "submitter", "canceller", "issuer", "canary_operator"])) == 0]) &&
+      length(principal.roles) > 0 && length(setsubtract(principal.roles, ["reader", "submitter", "canceller", "issuer"])) == 0]) &&
       alltrue([for deployment, publisher in config.publishers :
         can(regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$", deployment)) &&
         can(regex("^AROA[A-Z0-9]{12,28}$", publisher.role_id)) &&
@@ -102,71 +102,6 @@ variable "runtime_count" {
   validation {
     condition     = contains([0, 1], var.runtime_count)
     error_message = "The owner may start at most one PostgreSQL-backed task."
-  }
-}
-
-variable "canary" {
-  description = "Optional, separately approved one-operation qualification binding. Keep worker_version unset for zero-concurrency staging."
-  type = object({
-    project            = string
-    run_id             = string
-    request_id         = string
-    function_arn       = string
-    alias              = string
-    provider_role_arn  = string
-    issuer_key_arn     = string
-    issuer_public_key  = string
-    marker_bucket      = string
-    worker_version     = optional(string)
-    worker_concurrency = optional(number, 0)
-  })
-  default = null
-  validation {
-    condition = var.canary == null ? true : (
-      alltrue([for label in [var.canary.project, var.canary.run_id, var.canary.request_id] :
-        can(regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$", label))
-      ]) &&
-      can(regex("^[A-Za-z][A-Za-z0-9_-]{0,127}$", var.canary.alias)) &&
-      can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.canary.marker_bucket)) &&
-      can(regex("^[A-Za-z0-9+/]+={0,2}$", var.canary.issuer_public_key)) &&
-      (var.canary.worker_version == null ? var.canary.worker_concurrency == 0 : can(regex("^[1-9][0-9]*$", var.canary.worker_version))) &&
-      contains([0, 1], var.canary.worker_concurrency)
-    )
-    error_message = "Canary requires a named run, exact target and signer inputs, and zero concurrency before a numbered Worker is pinned."
-  }
-}
-
-variable "ssm_qualifications" {
-  description = "Optional single-target offline CI qualification routes. Stage each Worker at zero concurrency, then enable its exact reviewed published version."
-  type = map(object({
-    deployment = string
-    account_id = string
-    target = object({
-      region           = string
-      instance_id      = string
-      deployment_role  = string
-      observe_document = object({ arn = string, version = string, sha256 = string })
-      apply_document   = object({ arn = string, version = string, sha256 = string })
-    })
-    smoke_document = object({ arn = string, version = string, sha256 = string })
-    worker_version = optional(string)
-    enabled        = optional(bool, false)
-  }))
-  default = {}
-  validation {
-    condition = alltrue([for route in values(var.ssm_qualifications) :
-      can(regex("^[0-9]{12}$", route.account_id)) &&
-      can(regex("^[a-z][a-z0-9-]+-[0-9]+$", route.target.region)) &&
-      can(regex("^i-([0-9a-f]{8}|[0-9a-f]{17})$", route.target.instance_id)) &&
-      can(regex("^arn:aws:iam::${route.account_id}:role/[A-Za-z0-9_+=,.@/-]+$", route.target.deployment_role)) &&
-      length(distinct([route.target.observe_document.arn, route.target.apply_document.arn, route.smoke_document.arn])) == 3 &&
-      alltrue([for document in [route.target.observe_document, route.target.apply_document, route.smoke_document] :
-        can(regex("^arn:aws:ssm:${route.target.region}:${route.account_id}:document/[A-Za-z0-9_.-]{3,128}$", document.arn)) &&
-        can(regex("^[1-9][0-9]*$", document.version)) && can(regex("^[0-9a-f]{64}$", document.sha256))
-      ]) &&
-      (route.worker_version == null ? !route.enabled : can(regex("^[1-9][0-9]{0,15}$", route.worker_version)))
-    ])
-    error_message = "An SSM qualification requires one dedicated account and instance, three exact document pins, and a reviewed numeric Worker version before activation."
   }
 }
 
